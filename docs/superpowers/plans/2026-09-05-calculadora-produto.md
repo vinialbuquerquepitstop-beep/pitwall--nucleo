@@ -1629,6 +1629,23 @@ vinte que ligam no dia 1 consomem a semana inteira e nenhuma mensalidade cobre.
 
 ---
 
+# Bloco 7 — Entrada de listas pelo Telegram ou WhatsApp (adicionado em 03/12/2026)
+
+**Status:** proposta no plano; ainda nao implementada. Depende do Bloco 2 (intake e revisao) e do fechamento do risco de RPC identificado na auditoria de 03/12. A primeira entrega usa Telegram Bot API para validar o fluxo com menor acoplamento; WhatsApp Business Platform entra como segundo adaptador, reutilizando o mesmo contrato e sem misturar com o webhook existente do PitSquad.
+
+Objetivo: o lojista encaminha texto ou arquivo de lista ao bot, recebe resumo da interpretacao e abre uma previa autenticada para revisar. O bot encaminha a entrada ao pipeline existente (`Batch List Intake`/C01), sem criar um parser paralelo e sem aprovar preco, candidato ou catalogo automaticamente.
+
+- [ ] **7.1 Identidade e autorizacao.** Vincular explicitamente `tenant + usuario` a Telegram user/chat ID ou numero empresarial verificado; desconhecidos recebem resposta neutra e nao criam carga. Nunca inferir tenant pelo texto, nome do grupo, telefone nao verificado ou conteudo da lista.
+- [ ] **7.2 Recepcao Telegram.** Webhook com `secret_token`, validacao de origem/segredo, allowlist por identidade vinculada, limites de tamanho/formatos e deduplicacao por `update_id`/message ID. Token do bot somente em secret do Worker; sem credencial no repo.
+- [ ] **7.3 Adaptador comum de entrada.** Normalizar texto/anexo para o contrato de intake existente, preservar remetente, plataforma, message ID, timestamp e proveniencia; anexos em armazenamento privado temporario, com prazo de retencao definido antes de piloto. Logs guardam IDs tecnicos e resultado, nunca lista bruta ou segredo.
+- [ ] **7.4 Interpretacao com controle humano.** Rodar apenas pipeline autorizado pelo tenant; devolver contagem e resumo de casadas/revisao/invalidas e link same-origin autenticado para previa completa. Nenhum comando no texto vira SQL, ferramenta ou instrucao do agente. Toda escrita de catalogo continua no fluxo de diff e aprovacao ja existente.
+- [ ] **7.5 WhatsApp Business como adaptador posterior.** Usar webhook oficial da Meta com assinatura validada, verificacao de desafio, idempotencia por message ID, consentimento/identidade verificados e os mesmos limites, proveniencia, armazenamento privado e previa autenticada. O webhook de aquisicao do PitSquad nao deve encaminhar conteudo para a calculadora.
+- [ ] **7.6 Provas.** Fixture sintetica: mensagem aceita, remetente desconhecido recusado, tenant cruzado recusado, repeticao idempotente, payload/arquivo grande ou tipo nao suportado recusado, assinatura invalida recusada, falha de armazenamento sem perda silenciosa, nenhuma decisao/escrita comercial automatica e cobertura do readback no FE. Provar Telegram antes de iniciar WhatsApp.
+
+**Portao do Bloco 7:** lista sintetica percorre mensagem -> identidade do tenant -> intake existente -> resumo -> previa autenticada; repeticao nao duplica, nenhuma loja ve outra, nenhum preco/catalogo muda sem confirmacao no fluxo existente, e export bruto nao aparece no repositorio nem em logs. Antes de piloto, owner define politica de retencao/exclusao do anexo e escolhe conta/bot oficial; credenciais entram por secret manager.
+
+---
+
 ## Riscos aceitos conscientemente
 
 1. **Superficie de SaaS antes do primeiro pagamento** (invariante 17), decisao
