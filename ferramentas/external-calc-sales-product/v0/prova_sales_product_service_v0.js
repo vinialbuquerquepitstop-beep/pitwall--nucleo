@@ -67,24 +67,43 @@ assert.strictEqual(realSix.total.amount_minor-Math.round(realSix.total.amount_mi
 
 (async()=>{
  const calls=[];
+ const saved=[];
+ const history=[];
  const service=createSalesProductService({source:{
    async loadMembership(){return {ativo:true,papel:'vendedor'};},
    async loadCurrentOffers(){return offers;},
    async loadSourceExecution(q){calls.push(q);return {source_execution_id:'10000000-0000-4000-8000-000000000001',...q,execution_status:'SUCCEEDED',freshness_status:'CURRENT'};},
    async loadHomeContext(){return [];},
    async loadActiveTradeInPolicy(){return policy;},
-   async loadActiveRateProfile(){return rate;}
+   async loadActiveRateProfile(){return rate;},
+   async recordSalesSimulation(input){saved.push(input);const row={history_id:'h1',simulation_id:input.simulation_id,request_snapshot:input.request,result_snapshot:input.result,created_at:'2026-01-01T00:00:00Z'};history.unshift(row);return {ok:true,simulation_id:input.simulation_id};},
+   async loadSalesSimulationHistory(){return history;}
  }});
  const resolved=await service.resolveSourceExecution({auth_user_id:'seller',command:{analysis_id:'a',offer_id:'sale-silver',offer_revision:1}});
  assert.strictEqual(resolved.source_execution_id,'10000000-0000-4000-8000-000000000001');
  assert.deepStrictEqual(calls,[{analysis_id:'a',offer_id:'sale-silver',offer_revision:1}]);
+ const command={analysis_id:'a',offer_id:'sale-silver',offer_revision:1,sale_amount:{amount_minor:690000,currency:'BRL'},installment_count:12};
+ const simulation=await service.simulateSale({auth_user_id:'seller',command});
+ assert.strictEqual(saved.length,1);
+ assert.strictEqual(saved[0].simulation_id,simulation.simulation_id);
+ assert.strictEqual(saved[0].request.installment_count,12);
+ const loaded=await service.listSalesSimulationHistory({auth_user_id:'seller'});
+ assert.strictEqual(loaded.length,1);
+ assert.strictEqual(loaded[0].result.simulation_id,simulation.simulation_id);
+ const persistenceFailure=createSalesProductService({source:{
+   async loadMembership(){return {ativo:true,papel:'vendedor'};},async loadCurrentOffers(){return offers;},
+   async loadSourceExecution(){return null;},
+   async loadHomeContext(){return [];},async loadActiveTradeInPolicy(){return policy;},async loadActiveRateProfile(){return rate;},
+   async recordSalesSimulation(){return {ok:false};},async loadSalesSimulationHistory(){return []}
+ }});
+ await assert.rejects(()=>persistenceFailure.simulateSale({auth_user_id:'seller',command}),e=>e.code==='SALE_SIMULATION_PERSISTENCE_FAILED');
  const missing=createSalesProductService({source:{
    async loadMembership(){return {ativo:true,papel:'vendedor'};},
    async loadCurrentOffers(){return offers;},
    async loadSourceExecution(){return null;},
    async loadHomeContext(){return [];},
    async loadActiveTradeInPolicy(){return policy;},
-   async loadActiveRateProfile(){return rate;}
+   async loadActiveRateProfile(){return rate;},async recordSalesSimulation(){return {ok:true};},async loadSalesSimulationHistory(){return []}
  }});
  await assert.rejects(()=>missing.resolveSourceExecution({auth_user_id:'seller',command:{analysis_id:'a',offer_id:'sale-silver',offer_revision:1}}),e=>e.code==='SOURCE_EXECUTION_NOT_FOUND');
  console.log('EXTERNAL_CALC_SALES_PRODUCT_T04_DOMAIN=PASS');

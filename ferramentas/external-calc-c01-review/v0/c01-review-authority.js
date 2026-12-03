@@ -139,6 +139,9 @@ function createC01ReviewAuthority(options = {}) {
   if (!reviewRepository || typeof reviewRepository.persistReview !== 'function') {
     throw new Error('reviewRepository.persistReview obrigatorio');
   }
+  if (typeof reviewRepository.loadPersistedResult !== 'function') {
+    throw new Error('reviewRepository.loadPersistedResult obrigatorio para impedir revisao duplicada');
+  }
 
   return {
     version: C01_REVIEW_AUTHORITY_VERSION,
@@ -147,6 +150,21 @@ function createC01ReviewAuthority(options = {}) {
       const tenantId = assertNonEmpty(args?.tenant_id, 'tenant_id');
       const actorRef = assertNonEmpty(args?.actor_ref, 'actor_ref');
       const command = normalizeReviewCommand(args?.command);
+
+      const decisionReference = {
+        tenant_id: tenantId,
+        analysis_id: command.analysis_id,
+        offer_id: command.offer_id,
+        offer_revision: command.offer_revision
+      };
+      const priorDecision = typeof reviewRepository.hasDecisionFor === 'function'
+        ? await reviewRepository.hasDecisionFor(decisionReference)
+        : await reviewRepository.loadPersistedResult(decisionReference);
+      if (priorDecision) {
+        const error = new Error('referencia ja possui decisao persistida; consulte o resultado original.');
+        error.code = 'REVIEW_RESULT_CONFLICT';
+        throw error;
+      }
 
       const candidate = assertCandidateMatches(
         await candidateSource.loadCandidate({

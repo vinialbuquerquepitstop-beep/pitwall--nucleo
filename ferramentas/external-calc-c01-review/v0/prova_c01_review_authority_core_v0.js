@@ -88,7 +88,8 @@ function command(overrides = {}) {
 function makeHarness(options = {}) {
   const state = {
     loadCalls: [],
-    persistCalls: []
+    persistCalls: [],
+    priorCalls: []
   };
 
   const candidateSource = {
@@ -99,6 +100,10 @@ function makeHarness(options = {}) {
   };
 
   const reviewRepository = {
+    async loadPersistedResult(identity) {
+      state.priorCalls.push(identity);
+      return options.priorDecision || null;
+    },
     async persistReview(args) {
       state.persistCalls.push(args);
       if (options.persistError) throw options.persistError;
@@ -169,6 +174,41 @@ function makeHarness(options = {}) {
     assert.strictEqual(result.c01.domain_outcome, 'EXCLUDED');
     assert.strictEqual(result.c01.reviewed_offer, null);
     assert.strictEqual(result.c01.review.reviewer_ref, ACTOR);
+  });
+
+  await check('referencia decidida retorna conflito antes de carregar candidate ou persistir', async () => {
+    const priorDecision = {
+      decision: 'ACCEPT', review_id: 'review-original', original_offer_revision: 1,
+      offer_revision: 2, reviewed_at: REVIEWED_AT
+    };
+    const { authority, state } = makeHarness({ priorDecision });
+    await assert.rejects(
+      () => authority.review({
+        tenant_id: TENANT, actor_ref: ACTOR,
+        command: command({ decision: 'EXCLUDE', reason: 'divergent command' })
+      }),
+      error => error.code === 'REVIEW_RESULT_CONFLICT'
+    );
+    assert.strictEqual(state.priorCalls.length, 1);
+    assert.deepStrictEqual(state.priorCalls[0], {
+      tenant_id: TENANT, analysis_id: 'ana_review_001', offer_id: 'off_review_001', offer_revision: 1
+    });
+    assert.strictEqual(state.loadCalls.length, 0);
+    assert.strictEqual(state.persistCalls.length, 0);
+  });
+
+  await check('replay identico de referencia finalizada tambem e 409 sem duplicata', async () => {
+    const priorDecision = {
+      decision: 'ACCEPT', review_id: 'review-original', original_offer_revision: 1,
+      offer_revision: 1, reviewed_at: REVIEWED_AT
+    };
+    const { authority, state } = makeHarness({ priorDecision });
+    await assert.rejects(
+      () => authority.review({ tenant_id: TENANT, actor_ref: ACTOR, command: command() }),
+      error => error.code === 'REVIEW_RESULT_CONFLICT'
+    );
+    assert.strictEqual(state.persistCalls.length, 0);
+    assert.strictEqual(state.loadCalls.length, 0);
   });
 
   await check('browser nao pode escolher reviewer horario tenant candidate ou fingerprints', async () => {

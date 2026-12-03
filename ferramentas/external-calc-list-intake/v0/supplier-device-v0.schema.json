@@ -52,6 +52,14 @@
           "group": 1,
           "transform": "trim",
           "score": 0.97
+        },
+        {
+          "kind": "regex",
+          "pattern": "\\bProduto\\s*«\\s*((?:iPhone|Poco[A-Za-z0-9-]*|Xiaomi|Redmi|MacBook|Mac\\s+Mini|iMac|Apple\\s+Watch|Watch|Garmin|iPad|Air\\s*Pods|Air\\s*Tag|Apple\\s+Pencil|Pencil|JBL|Moto(?:rola)?|Galaxy|Samsung)[^»]*)»",
+          "flags": "i",
+          "group": 1,
+          "transform": "trim",
+          "score": 0.97
         }
       ]
     },
@@ -151,6 +159,14 @@
         {
           "kind": "regex",
           "pattern": "🎨\\s*\\*?([^*\\n]+?)\\s*\\*?$",
+          "flags": "i",
+          "group": 1,
+          "transform": "trim",
+          "score": 0.98
+        },
+        {
+          "kind": "regex",
+          "pattern": "\\bcor\\s*«\\s*([^»]+?)\\s*»",
           "flags": "i",
           "group": 1,
           "transform": "trim",

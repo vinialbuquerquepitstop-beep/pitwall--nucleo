@@ -20,6 +20,7 @@ const {
 } = require('../../external-calc-authority/v0/postgres-authority-source');
 const {
   REVIEW_PATH,
+  REVIEW_RESULT_PATH,
   createC01ReviewApiV0
 } = require('../../external-calc-c01-review/v0/review-api');
 const {
@@ -43,7 +44,7 @@ const {
 } = require('../../external-calc-store-rate/v1/store-rate-quote-api');
 const { createSalesProductService } = require('../../external-calc-sales-product/v0/sales-product-service');
 const { createPostgresSalesProductSource } = require('../../external-calc-sales-product/v0/postgres-sales-product-source');
-const { HOME_PATH, PRODUCT_OPTIONS_PATH, OFFER_OPTIONS_PATH, SOURCE_EXECUTION_PATH, VARIANT_PATH, TRADE_IN_PATH, SIM_PATH, createSalesProductApiV0 } = require('../../external-calc-sales-product/v0/sales-product-api');
+const { HOME_PATH, PRODUCT_OPTIONS_PATH, OFFER_OPTIONS_PATH, SOURCE_EXECUTION_PATH, VARIANT_PATH, TRADE_IN_PATH, SIM_PATH, SALES_HISTORY_PATH, createSalesProductApiV0 } = require('../../external-calc-sales-product/v0/sales-product-api');
 const { ADVISOR_PATH, createAdvisorApiV0 } = require('../../external-calc-ai-advisor/v0/advisor-api');
 const { createAdvisorRuntimeSource, createAdvisorRuntimeService } = require('../../external-calc-ai-advisor/v0/advisor-runtime');
 const { ADAPTER_VERSION: OPENAI_ADAPTER_VERSION, createOpenAIAdvisorProvider } = require('../../external-calc-ai-advisor/v0/openai-provider');
@@ -264,6 +265,7 @@ function toApiRequest(request, body) {
   return {
     method: request.method,
     path: url.pathname,
+    query: Object.fromEntries(url.searchParams.entries()),
     headers: Object.fromEntries(request.headers.entries()),
     body
   };
@@ -394,6 +396,7 @@ function createExternalCalcWorkerRuntime(options = {}) {
       const reviewApi = createC01ReviewApiV0({
         reviewAuthority,
         candidateSource: reviewCandidateRepository,
+        reviewResultSource: reviewResultRepository,
         authenticate: authContext
       });
 
@@ -475,11 +478,11 @@ function createExternalCalcWorkerRuntime(options = {}) {
       }
 
       const handler =
-        url.pathname === REVIEW_PATH ? reviewApi :
+        [REVIEW_PATH, REVIEW_RESULT_PATH].includes(url.pathname) ? reviewApi :
         url.pathname === QUOTE_PATH ? storeRateApi :
         url.pathname === ADVISOR_PATH ? advisorApi :
         url.pathname === LIST_ADVISOR_PATH ? listAdvisorApi :
-        [HOME_PATH, PRODUCT_OPTIONS_PATH, OFFER_OPTIONS_PATH, SOURCE_EXECUTION_PATH, VARIANT_PATH, TRADE_IN_PATH, SIM_PATH].includes(url.pathname) ? salesProductApi :
+        [HOME_PATH, PRODUCT_OPTIONS_PATH, OFFER_OPTIONS_PATH, SOURCE_EXECUTION_PATH, VARIANT_PATH, TRADE_IN_PATH, SIM_PATH, SALES_HISTORY_PATH].includes(url.pathname) ? salesProductApi :
         api;
       const apiResponse = await handler.handle(toApiRequest(request, body));
       return withCors(toResponse(apiResponse), corsOrigin);

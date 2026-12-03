@@ -196,7 +196,57 @@ function mapBundleToC01ReviewQueue(bundle, context) {
     source_id: assertNonEmpty(context?.source_id, 'source_id'),
     currency: normalizeCurrency(context?.currency)
   };
-  const candidates = (bundle.records || []).map(record => candidateFromRecord(record, bundle, normalized));
+  const candidates = [];
+  const invalidItems = (bundle.invalid || []).map(item => ({ ...item }));
+  const segmentByLine = new Map(
+    (Array.isArray(bundle.segments) ? bundle.segments : [])
+      .filter(segment => Number.isSafeInteger(segment?.line_number))
+      .map(segment => [segment.line_number, segment])
+  );
+  for (const record of bundle.records || []) {
+    const price = record?.fields?.price;
+    const amountMinor = typeof price === 'number' && Number.isFinite(price)
+      ? Math.round((price + Number.EPSILON) * 100)
+      : NaN;
+    if (!Number.isSafeInteger(amountMinor) || amountMinor <= 0) {
+      const priceTrace = (record.trace || []).find(item => item?.field === 'price');
+      const sources = [...new Set((priceTrace?.sources || []).filter(Number.isSafeInteger))].sort((a, b) => a - b);
+      invalidItems.push({
+        cause: 'PRICE_MISSING_OR_INVALID',
+        raw: sources.length ? String(segmentByLine.get(sources[0])?.raw ?? '') : null,
+        sources,
+        record_id: record.record_id || null
+      });
+      continue;
+    }
+    candidates.push(candidateFromRecord(record, bundle, normalized));
+  }
+
+  // A currency-prefixed negative amount can be dropped by the interpreter's
+  // positive-price extractor before it creates a record. Preserve that source
+  // line as an explicit rejection unless price, invalid, or ambiguity evidence
+  // already accounts for it.
+  const accountedPriceLines = new Set();
+  for (const record of bundle.records || []) {
+    const priceTrace = (record?.trace || []).find(item => item?.field === 'price');
+    for (const line of priceTrace?.sources || []) if (Number.isSafeInteger(line)) accountedPriceLines.add(line);
+  }
+  for (const item of [...invalidItems, ...(bundle.ambiguities || [])]) {
+    for (const line of item?.sources || []) if (Number.isSafeInteger(line)) accountedPriceLines.add(line);
+  }
+  for (const segment of bundle.segments || []) {
+    const line = segment?.line_number;
+    const raw = String(segment?.raw ?? '');
+    const explicitlyNegativeMoney = /(?:R\s*\$|US\s*\$|\bUSD\b|\bBRL\b)\s*-\s*\d|(?:^|\s)-\s*(?:R\s*\$|US\s*\$|\bUSD\b|\bBRL\b)\s*\d/iu.test(raw);
+    if (!Number.isSafeInteger(line) || !explicitlyNegativeMoney || accountedPriceLines.has(line)) continue;
+    invalidItems.push({
+      cause: 'PRICE_MISSING_OR_INVALID',
+      raw,
+      sources: [line],
+      record_id: `unparsed-line-${line}`
+    });
+    accountedPriceLines.add(line);
+  }
 
   return {
     contract_version: `${CONTRACT_VERSION}/queue`,
@@ -207,13 +257,13 @@ function mapBundleToC01ReviewQueue(bundle, context) {
     stage: 'REVIEW',
     candidates,
     unresolved_ambiguities: (bundle.ambiguities || []).map(item => ({ ...item })),
-    invalid_items: (bundle.invalid || []).map(item => ({ ...item })),
+    invalid_items: invalidItems,
     warnings: [...(bundle.warnings || [])],
     metrics: {
       interpreter_records: bundle.records?.length || 0,
       review_candidates: candidates.length,
       unresolved_ambiguities: bundle.ambiguities?.length || 0,
-      invalid_items: bundle.invalid?.length || 0
+      invalid_items: invalidItems.length
     }
   };
 }
@@ -351,6 +401,8 @@ function applyHumanReview(candidate, review) {
 module.exports = {
   CONTRACT_VERSION,
   moneyFromMajorUnits,
+  offerIdentityFingerprint,
+  offerValueFingerprint,
   reviewEvidenceFromRecord,
   mapBundleToC01ReviewQueue,
   runC01ReadOnlySlice,

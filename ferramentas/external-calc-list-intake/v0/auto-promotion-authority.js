@@ -2,6 +2,7 @@
 
 const AUTO_PROMOTION_VERSION='external-calc-c01-auto-promotion/v0';
 const CRITICAL_FIELDS=new Set(['model','price','capacity_gb','condition','color']);
+const UUID_PATTERN=/^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 function traceByField(candidate){
   const out={};
@@ -23,8 +24,71 @@ function linkedMaterialAmbiguities(candidate,ambiguities){
     return (item?.sources||[]).some(line=>lines.has(line));
   });
 }
+function linkedAvailabilitySignals(candidate,ambiguities){
+  const modelLines=new Set([
+    ...(traceByField(candidate).model?.sources||[]),
+    ...(candidate?.review_evidence?.field_sources?.model||[])
+  ].filter(Number.isSafeInteger));
+  const candidateLines=sourceSet(candidate);
+  const signals=[];
+  const isUnavailable=raw=>{
+    const text=String(raw||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLocaleLowerCase('pt-BR');
+    return /\besgotad[oa]s?\b|\bsob\s+consulta\b/.test(text);
+  };
+  for(const line of candidate?.review_evidence?.source_lines||[]){
+    if(isUnavailable(line?.raw))signals.push({source_line:line.line_number,raw:line.raw});
+  }
+  for(const item of ambiguities||[]){
+    if(!isUnavailable(item?.raw))continue;
+    const modelContextLine=item?.context?.model?.source_line;
+    if((Number.isSafeInteger(modelContextLine)&&modelLines.has(modelContextLine))
+      ||(item?.sources||[]).some(line=>candidateLines.has(line))){
+      signals.push({ambiguity_id:item.ambiguity_id||null,source_line:(item.sources||[]).find(Number.isSafeInteger)??null,raw:item.raw});
+    }
+  }
+  return [...new Map(signals.map(item=>[item.source_line??item.ambiguity_id,item])).values()];
+}
+function linkedIncompleteProductSignals(candidate,ambiguities){
+  const modelLines=new Set([
+    ...(traceByField(candidate).model?.sources||[]),
+    ...(candidate?.review_evidence?.field_sources?.model||[])
+  ].filter(Number.isSafeInteger));
+  const signals=[];
+  const incompleteProduct=raw=>/\b(?:iphone|macbook|ipad|watch|poco|redmi|xiaomi|galaxy)\b[^\n]*(?:\.{3,}|…)/iu.test(String(raw||''));
+  for(const item of ambiguities||[]){
+    if(!incompleteProduct(item?.raw))continue;
+    const contextModelLine=item?.context?.model?.source_line;
+    if(Number.isSafeInteger(contextModelLine)&&modelLines.has(contextModelLine)){
+      signals.push({ambiguity_id:item.ambiguity_id||null,source_line:(item.sources||[]).find(Number.isSafeInteger)??null});
+    }
+  }
+  return signals;
+}
+function hasMultipleModelVariants(candidate){
+  const label=String(candidate?.interpreted_offer?.model?.label||'');
+  return /\biphone\s+1[1-8](?:e)?[^\n]{0,32}\/\s*(?:iphone\s*)?1[1-8]\b/iu.test(label);
+}
+function supplierSourceLabel(candidate){
+  const chosen=traceByField(candidate).supplier?.chosen;
+  if(typeof chosen!=='string'||!chosen.trim())return null;
+  return chosen.normalize('NFKC').trim().replace(/\s+/g,' ').toLocaleLowerCase('pt-BR');
+}
 function hasCapacityToken(label){
   return /(?:\b\d{2,4}\s*GB\b|(?:\/|\b)[124]\s*TB\b|\b\d{1,3}\s*\/\s*\d{2,4}\s*GB\b|\b(?:iPhone\s+)?1[1-8](?:\s+(?:Pro\s+Max|Pro|Plus|Air))?\s+(?:64|128|256|512)\b)/i.test(String(label||''));
+}
+function hasExplicitCurrency(candidate){
+  const priceTrace=(candidate?.trace||[]).find(item=>item?.field==='price');
+  const priceLines=new Set((priceTrace?.sources||[]).filter(Number.isSafeInteger));
+  const sourceLines=candidate?.review_evidence?.source_lines||[];
+  return sourceLines.some(line=>priceLines.has(line.line_number)&&/(?:R\s*\$|\bBRL\b)/i.test(String(line.raw||'')));
+}
+function truncatedPriceEvidenceLines(candidate){
+  const priceTrace=traceByField(candidate).price;
+  const priceLines=new Set((priceTrace?.sources||[]).filter(Number.isSafeInteger));
+  return (candidate?.review_evidence?.source_lines||[])
+    .filter(line=>priceLines.has(line?.line_number)
+      &&/(?:R\s*\$|US\s*\$|\bUSD\b|\bBRL\b)\s*\d[\d.,]*[.,]\s*$/iu.test(String(line?.raw||'')))
+    .map(line=>line.line_number);
 }
 function evaluateAutoPromotion(candidate,context={}){
   const reasons=[];
@@ -32,8 +96,15 @@ function evaluateAutoPromotion(candidate,context={}){
   if(candidate?.execution_status!=='SUCCEEDED')reasons.push('EXECUTION_NOT_SUCCEEDED');
   if(candidate?.freshness_status!=='CURRENT')reasons.push('NOT_CURRENT');
   const offer=candidate?.interpreted_offer||{};
+  const bindingTrusted=context.supplierBindingAuthorized===true
+    &&typeof context.supplierId==='string'
+    &&UUID_PATTERN.test(context.supplierId)
+    &&offer.supplier_id===context.supplierId;
+  if(!bindingTrusted)reasons.push('SUPPLIER_BINDING_NOT_TRUSTED');
+  if(context.supplierBindingAmbiguous===true)reasons.push('SUPPLIER_BINDING_AMBIGUOUS');
   if(!offer.model?.id||!offer.model?.label)reasons.push('MODEL_IDENTITY_MISSING');
   if(!Number.isSafeInteger(offer.price?.amount_minor)||offer.price.amount_minor<=0||offer.price.currency!=='BRL')reasons.push('PRICE_INVALID');
+  if(!hasExplicitCurrency(candidate))reasons.push('CURRENCY_NOT_EXPLICIT');
   if(hasCapacityToken(offer.model?.label)&&!Number.isInteger(offer.capacity_gb))reasons.push('CAPACITY_EXPECTED_BUT_MISSING');
 
   const trace=traceByField(candidate);
@@ -51,6 +122,13 @@ function evaluateAutoPromotion(candidate,context={}){
 
   const linked=linkedMaterialAmbiguities(candidate,context.ambiguities||[]);
   if(linked.length)reasons.push('MATERIAL_AMBIGUITY_LINKED');
+  const availabilitySignals=linkedAvailabilitySignals(candidate,context.ambiguities||[]);
+  if(availabilitySignals.length)reasons.push('OFFER_UNAVAILABLE_OR_UNCONFIRMED');
+  const incompleteProductSignals=linkedIncompleteProductSignals(candidate,context.ambiguities||[]);
+  if(incompleteProductSignals.length)reasons.push('INCOMPLETE_PRODUCT_CONTEXT');
+  if(hasMultipleModelVariants(candidate))reasons.push('MODEL_VARIANTS_AMBIGUOUS');
+  const truncatedPriceLines=truncatedPriceEvidenceLines(candidate);
+  if(truncatedPriceLines.length)reasons.push('PRICE_EVIDENCE_TRUNCATED');
 
   return {
     authority_version:AUTO_PROMOTION_VERSION,
@@ -60,7 +138,10 @@ function evaluateAutoPromotion(candidate,context={}){
       model_score:typeof modelScore==='number'?modelScore:null,
       price_score:typeof priceScore==='number'?priceScore:null,
       capacity_score:typeof capacityScore==='number'?capacityScore:null,
-      linked_material_ambiguities:linked.map(item=>item.ambiguity_id)
+      linked_material_ambiguities:linked.map(item=>item.ambiguity_id),
+      linked_availability_signals:availabilitySignals.map(item=>item.ambiguity_id||`line-${item.source_line}`),
+      linked_incomplete_product_signals:incompleteProductSignals.map(item=>item.ambiguity_id||`line-${item.source_line}`),
+      truncated_price_source_lines:truncatedPriceLines
     }
   };
 }
@@ -85,11 +166,17 @@ function promoteCandidate(candidate,assessment){
     ]
   };
 }
-function partitionCandidates(queue){
+function partitionCandidates(queue,authority={}){
   const auto=[];
   const review=[];
+  const supplierLabels=new Set((queue?.candidates||[]).map(supplierSourceLabel).filter(Boolean));
+  const supplierBindingAmbiguous=supplierLabels.size>1;
   for(const candidate of queue?.candidates||[]){
-    const assessment=evaluateAutoPromotion(candidate,{ambiguities:queue?.unresolved_ambiguities||[]});
+    const assessment=evaluateAutoPromotion(candidate,{
+      ...authority,
+      supplierBindingAmbiguous,
+      ambiguities:queue?.unresolved_ambiguities||[]
+    });
     if(assessment.eligible)auto.push({candidate,promoted:promoteCandidate(candidate,assessment),assessment});
     else review.push({candidate,assessment});
   }
@@ -99,6 +186,7 @@ function partitionCandidates(queue){
 module.exports={
   AUTO_PROMOTION_VERSION,
   evaluateAutoPromotion,
+  hasExplicitCurrency,
   promoteCandidate,
   partitionCandidates
 };

@@ -206,7 +206,7 @@ function resolveSimulation(candidates,policy,rateProfile,command){
 }
 function createSalesProductService({source}={}){
  if(!source)throw new Error('source obrigatorio');
- for(const m of ['loadMembership','loadCurrentOffers','loadSourceExecution','loadHomeContext','loadActiveTradeInPolicy','loadActiveRateProfile'])if(typeof source[m]!=='function')throw new Error('source.'+m+' obrigatorio');
+ for(const m of ['loadMembership','loadCurrentOffers','loadSourceExecution','loadHomeContext','loadActiveTradeInPolicy','loadActiveRateProfile','recordSalesSimulation','loadSalesSimulationHistory'])if(typeof source[m]!=='function')throw new Error('source.'+m+' obrigatorio');
  async function ctx(auth){const m=await source.loadMembership({auth_user_id:str(auth,'auth_user_id')});if(!m||!m.ativo||!['dono','validador','vendedor'].includes(m.papel))fail('PRODUCT_FORBIDDEN');return m;}
  return {
   async getHome({auth_user_id,generated_at}){await ctx(auth_user_id);return buildHomeProjection(await source.loadHomeContext(),{generated_at});},
@@ -229,7 +229,21 @@ function createSalesProductService({source}={}){
   },
   async resolveVariant({auth_user_id,command}){await ctx(auth_user_id);return resolveVariant(await source.loadCurrentOffers(),command);},
   async estimateTradeIn({auth_user_id,command}){await ctx(auth_user_id);const [offers,p]=await Promise.all([source.loadCurrentOffers(),source.loadActiveTradeInPolicy()]);return resolveTradeIn(offers,p,command);},
-  async simulateSale({auth_user_id,command}){await ctx(auth_user_id);const [offers,p,r]=await Promise.all([source.loadCurrentOffers(),source.loadActiveTradeInPolicy(),source.loadActiveRateProfile()]);return resolveSimulation(offers,p,r,command);}
+  async simulateSale({auth_user_id,command}){
+    await ctx(auth_user_id);
+    const [offers,p,r]=await Promise.all([source.loadCurrentOffers(),source.loadActiveTradeInPolicy(),source.loadActiveRateProfile()]);
+    const result=resolveSimulation(offers,p,r,command);
+    const saved=await source.recordSalesSimulation({simulation_id:result.simulation_id,request:normalizeSaleCommand(command),result});
+    if(!saved||saved.ok!==true||saved.simulation_id!==result.simulation_id)fail('SALE_SIMULATION_PERSISTENCE_FAILED');
+    return result;
+  },
+  async listSalesSimulationHistory({auth_user_id}){
+    await ctx(auth_user_id);
+    const rows=await source.loadSalesSimulationHistory();
+    if(!Array.isArray(rows))fail('SALE_SIMULATION_HISTORY_INVALID');
+    return rows.slice(0,50).filter(row=>row&&typeof row.history_id==='string'&&typeof row.simulation_id==='string'&&row.request_snapshot&&row.result_snapshot&&typeof row.created_at==='string')
+      .map(row=>({history_id:row.history_id,simulation_id:row.simulation_id,created_at:row.created_at,request:row.request_snapshot,result:row.result_snapshot}));
+  }
  };
 }
 module.exports={PRODUCT_OPTIONS_VERSION,OFFER_OPTIONS_VERSION,VARIANT_VERSION,TRADE_IN_VERSION,SIM_VERSION,listProductOptions,listOfferOptions,normalizeSourceExecutionCommand,resolveVariant,resolveTradeIn,resolveSimulation,createSalesProductService};

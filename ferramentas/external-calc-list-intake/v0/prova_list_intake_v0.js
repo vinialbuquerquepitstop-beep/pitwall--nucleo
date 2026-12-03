@@ -1,7 +1,7 @@
 'use strict';
 const assert=require('assert');
 const {buildQueue}=require('./list-intake-api');
-const {partitionCandidates}=require('./auto-promotion-authority');
+const {partitionCandidates,hasExplicitCurrency}=require('./auto-promotion-authority');
 
 const sample=[
   'Fornecedor Alpha — ATACADO',
@@ -60,8 +60,9 @@ assert.deepStrictEqual(onCellScoped.queue.candidates.map(c=>c.interpreted_offer.
 assert.deepStrictEqual(onCellScoped.queue.candidates.map(c=>c.interpreted_offer.color),
  ['Branco','Prata','Prata','Branco','Rosa','Teal','Preto','Prata']);
 const onCellAssessment=partitionCandidates(onCellScoped.queue);
-assert.strictEqual(onCellAssessment.review.length,2,'bare 256 iPhones sem capacidade devem revisar');
-assert.ok(onCellAssessment.review.every(x=>x.assessment.reasons.includes('CAPACITY_EXPECTED_BUT_MISSING')));
+assert.strictEqual(onCellAssessment.review.length,8,'preços sem moeda explícita devem ficar para revisão');
+assert.ok(onCellAssessment.review.every(x=>x.assessment.reasons.includes('CURRENCY_NOT_EXPLICIT')));
+assert.strictEqual(onCellAssessment.review.filter(x=>x.assessment.reasons.includes('CAPACITY_EXPECTED_BUT_MISSING')).length,2);
 // Não aceitar números fora de linhas coloridas (datas, contato, identificação comercial).
 const nonPriceContext=buildQueue({filename:'oncell-guard.txt',mime_type:'text/plain',content:[
  '📲 16 128gb',
@@ -101,8 +102,10 @@ console.log('REAL_COMERCIO_RESIDUAL_INVALID='+JSON.stringify(parsed.queue.invali
 assert.strictEqual(parsed.queue.unresolved_ambiguities.length,0,'lista REAL COMERCIO nao deve deixar ambiguidade estrutural falsa');
 assert.strictEqual(parsed.queue.invalid_items.length,0,'linhas vazias, divisores e metadados nao devem aparecer como invalidos');
 assert.strictEqual(partition.auto.length+partition.review.length,18);
-assert.ok(partition.auto.length>=15,'lista REAL COMERCIO deve autopromover a ampla maioria');
-assert.ok(partition.review.length<=3,'revisao deve ser excecao, nao pedágio');
+assert.ok(partition.auto.every(item=>hasExplicitCurrency(item.candidate)),
+  'nenhuma oferta sem moeda expressa pode ser considerada válida automaticamente');
+assert.ok(partition.review.every(item=>hasExplicitCurrency(item.candidate)||
+  item.assessment.reasons.includes('CURRENCY_NOT_EXPLICIT')));
 assert.ok(partition.auto.every(item=>item.promoted.domain_outcome==='VALID'));
 assert.ok(partition.auto.every(item=>item.promoted.review===null));
 

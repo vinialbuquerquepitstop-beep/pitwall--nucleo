@@ -1,6 +1,6 @@
 'use strict';
 const assert=require('node:assert/strict');
-const {buildQueue,processListIntakeCommand}=require('./list-intake-api');
+const {buildQueue,processListIntakeCommand,createListIntakeApiV0}=require('./list-intake-api');
 
 const supplierA='11111111-1111-4111-8111-111111111111';
 const supplierB='22222222-2222-4222-8222-222222222222';
@@ -30,7 +30,10 @@ const persisted=new Set();
 let failPromotionOnce=false;
 let invalidAckOnce=null;
 let subrequestLimit=Infinity;
+let previewRole='dono';
 globalThis.fetch=async (url,options)=>{
+  if(String(url).endsWith('/auth/v1/user'))return {ok:true,json:async()=>({id:'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'})};
+  if(String(url).includes('/rest/v1/app_usuario?'))return {ok:true,json:async()=>[{tenant_id:'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',papel:previewRole,ativo:true}]};
   const rpc=String(url).split('/').pop();
   const payload=JSON.parse(options.body);
   events.push({rpc,payload});
@@ -49,23 +52,65 @@ globalThis.fetch=async (url,options)=>{
   }
   const idempotent=persisted.has(key);
   persisted.add(key);
+  if(rpc==='extcalc_bind_source_supplier_v0'){
+    return {ok:true,status:200,text:async()=>JSON.stringify({
+      ok:true,source_id:payload.p_source_id,supplier_id:payload.p_supplier_id,idempotent
+    })};
+  }
   return {ok:true,status:200,text:async()=>JSON.stringify({ok:true,idempotent})};
 };
 const run=(supplier_id,offset,hash,sourceId)=>processListIntakeCommand({
   env:{SUPABASE_URL:'https://stub.invalid',SUPABASE_ANON_KEY:'test-key'},
   token:'test-token',
-  rawCommand:{...list,supplier_id,batch_offset:offset,
+  rawCommand:{...list,mode:'apply',supplier_id,batch_offset:offset,
     ...(hash?{expected_content_hash:hash}:{}),
     ...(sourceId?{expected_source_id:sourceId}:{})}
 });
+const previewFor=supplier_id=>processListIntakeCommand({
+  env:{SUPABASE_URL:'https://stub.invalid',SUPABASE_ANON_KEY:'test-key'},
+  token:'test-token',rawCommand:{...list,mode:'preview',supplier_id}
+});
 (async()=>{
   try{
-    const hash=a.canonical.source.content_hash;
+    const manual={filename:'manual-review.txt',mime_type:'text/plain',content:'MVP QA MANUAL REVIEW FIXTURE\niPhone 15 128GB\nPreto\n4500'};
+    const manualPreview=await processListIntakeCommand({
+      env:{SUPABASE_URL:'https://stub.invalid',SUPABASE_ANON_KEY:'test-key'},
+      token:'test-token',rawCommand:{...manual,mode:'preview',supplier_id:supplierA}
+    });
+    assert.ok(manualPreview.needs_review.length>0,'bare-price manual row must go to human review');
+    assert.ok(Object.keys(manualPreview.review_reasons).length>0,'manual preview must summarize review reasons');
+    const manualCandidate=buildQueue({...manual,supplier_id:supplierA}).queue.candidates[0];
+    assert.equal(manualCandidate.interpreted_offer.supplier_id,supplierA,
+      'trusted intake supplier context must flow to the persisted offer snapshot');
+    const manualApply={...manual,mode:'apply',supplier_id:supplierA,
+      expected_content_hash:manualPreview.content_hash,expected_source_id:manualPreview.source_id};
+    events.length=0;
+    await assert.rejects(processListIntakeCommand({
+      env:{SUPABASE_URL:'https://stub.invalid',SUPABASE_ANON_KEY:'test-key'},
+      token:'test-token',rawCommand:{...manualApply,supplier_id:undefined}
+    }),e=>e.code==='LIST_INTAKE_SUPPLIER_REQUIRED'&&e.status===409);
+    assert.equal(events.length,0,'apply without resolved supplier must not write');
+    events.length=0;
+    const preview=await previewFor(supplierA);
+    assert.equal(preview.mode,'PREVIEW');
+    assert.equal(preview.persisted,0);
+    assert.equal(preview.eligible.length+preview.needs_review.length,a.queue.candidates.length);
+    assert.equal(events.length,0,'preview must not bind suppliers or call persistence RPCs');
+    const httpApi=createListIntakeApiV0({env:{SUPABASE_URL:'https://stub.invalid',SUPABASE_ANON_KEY:'test-key'}});
+    const previewRequest=()=>new Request('https://worker.invalid/api/external-calc/v0/list-intake',{method:'POST',headers:{authorization:'Bearer test-token','content-type':'application/json'},body:JSON.stringify({...list,mode:'preview',supplier_id:supplierA})});
+    let httpResponse=await httpApi.handle(previewRequest());
+    assert.equal(httpResponse.status,200,'an active owner can get an authenticated preview');
+    assert.equal((await httpResponse.json()).intake.persisted,0);
+    previewRole='vendedor';
+    httpResponse=await httpApi.handle(previewRequest());
+    assert.equal(httpResponse.status,403,'a role outside the operator boundary cannot preview');
+    previewRole='dono';
+    const hash=preview.content_hash;
     let offset=0,pages=0,total=0,first=null;
     const all=[];
     while(offset!==null){
       events.length=0;
-      const result=await run(supplierA,offset,offset===0?undefined:hash,offset===0?undefined:a.source_id);
+      const result=await run(supplierA,offset,hash,preview.source_id);
       assert.ok(result.persisted<=8);
       assert.ok(events.length<=17,'maximum 1 supplier bind + 2 RPCs per item');
       assert.equal(result.batch_offset,offset);
@@ -82,7 +127,7 @@ const run=(supplier_id,offset,hash,sourceId)=>processListIntakeCommand({
     assert.equal(total,a.queue.candidates.length);
     assert.ok(pages>=2);
     events.length=0;
-    const replay=await run(supplierA,0);
+    const replay=await run(supplierA,0,hash,preview.source_id);
     assert.equal(replay.persisted,Math.min(8,a.queue.candidates.length));
     assert.ok(replay.idempotent>0,'replaying the same page must be idempotent');
     events.length=0;
@@ -114,21 +159,23 @@ const run=(supplier_id,offset,hash,sourceId)=>processListIntakeCommand({
     // separate auto-promotion RPC fails. Retrying the SAME page must
     // preserve the immutable snapshots and recover idempotently.
     const partialSupplier='33333333-3333-4333-8333-333333333333';
+    const partialPreview=await previewFor(partialSupplier);
     events.length=0;
     failPromotionOnce=true;
-    await assert.rejects(run(partialSupplier,0),/NETWORK_INTERRUPTED_DURING_PROMOTION/);
+    await assert.rejects(run(partialSupplier,0,partialPreview.content_hash,partialPreview.source_id),/NETWORK_INTERRUPTED_DURING_PROMOTION/);
     assert.ok(events.some(x=>x.rpc==='extcalc_persist_review_candidate_v0'),
       'the interrupted page must have persisted a candidate first');
     events.length=0;
-    const recovered=await run(partialSupplier,0);
+    const recovered=await run(partialSupplier,0,partialPreview.content_hash,partialPreview.source_id);
     assert.equal(recovered.persisted,Math.min(8,a.queue.candidates.length));
     assert.ok(recovered.idempotent>0,'retry must reuse the earlier candidate');
     // HTTP 200 without explicit RPC acknowledgement must fail closed.
     const ackSupplier='44444444-4444-4444-8444-444444444444';
+    const ackPreview=await previewFor(ackSupplier);
     events.length=0;
     invalidAckOnce='extcalc_persist_review_candidate_v0';
     await assert.rejects(
-      run(ackSupplier,0),
+      run(ackSupplier,0,ackPreview.content_hash,ackPreview.source_id),
       e=>e.code==='LIST_INTAKE_PERSIST_ACK_INVALID' && e.status===502
     );
     assert.ok(events.some(x=>x.rpc==='extcalc_persist_review_candidate_v0'));
@@ -138,11 +185,12 @@ const run=(supplier_id,offset,hash,sourceId)=>processListIntakeCommand({
     events.length=0;
     invalidAckOnce='extcalc_persist_auto_promoted_c01_v0';
     await assert.rejects(
-      run(ackSupplier,0),
+      run(ackSupplier,0,ackPreview.content_hash,ackPreview.source_id),
       e=>e.code==='LIST_INTAKE_PERSIST_ACK_INVALID' && e.status===502
     );
 
-    const alternate=await run(supplierB,0);
+    const previewB=await previewFor(supplierB);
+    const alternate=await run(supplierB,0,previewB.content_hash,previewB.source_id);
     assert.notEqual(first.source_id,alternate.source_id);
     events.length=0;
     await assert.rejects(
@@ -165,7 +213,9 @@ const run=(supplier_id,offset,hash,sourceId)=>processListIntakeCommand({
     const qualityQueue=buildQueue({...qualityLike,supplier_id:qualitySupplier});
     assert.equal(qualityQueue.queue.candidates.length,25,
       'the reproduction fixture must generate exactly 25 candidates');
-    const qualityPartition=partitionCandidates(qualityQueue.queue);
+    const qualityPartition=partitionCandidates(qualityQueue.queue,{
+      supplierBindingAuthorized:true,supplierId:qualitySupplier
+    });
     assert.equal(qualityPartition.auto.length,25,
       'the simulated historical failure requires 25 auto-eligible candidates');
     events.length=0;

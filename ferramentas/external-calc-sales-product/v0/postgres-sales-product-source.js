@@ -20,7 +20,18 @@ function createPostgresSalesProductSource(options={}){
   },
   async loadHomeContext(){const p=await rpc('extcalc_product_home_context_v1');return Array.isArray(p)?p:[];},
   async loadActiveTradeInPolicy(){return await rpc('extcalc_product_trade_in_policy_v0');},
-  async loadActiveRateProfile(){return await rpc('extcalc_product_store_rate_profile_v0');}
+  async loadActiveRateProfile(){return await rpc('extcalc_product_store_rate_profile_v0');},
+  async recordSalesSimulation({simulation_id,request,result}){
+    return await rpc('extcalc_record_sales_simulation_v1',{
+      p_simulation_id:req(simulation_id,'simulation_id'),
+      p_request:request,
+      p_result:result
+    });
+  },
+  async loadSalesSimulationHistory(){
+    const p=await rpc('extcalc_list_sales_simulation_history_v1');
+    return Array.isArray(p)?p:[];
+  }
  };
 }
 module.exports={createPostgresSalesProductSource};

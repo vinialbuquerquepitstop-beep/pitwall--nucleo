@@ -5,7 +5,7 @@ const { parseTextSource } = require('../../external-calc-universal-input/v1/text
 const { parseCsvSource } = require('../../external-calc-universal-input/v1/csv-adapter');
 const { canonicalToRawDocument } = require('../../external-calc-universal-input/v1/canonical-interpreter-bridge');
 const { interpretResolved, buildKnowledgeIndex, resolveEntityCandidate } = require('../../interpreter-core/v1/core');
-const { mapBundleToC01ReviewQueue } = require('../../external-calc-c01/v1/c01-readonly-bridge');
+const { mapBundleToC01ReviewQueue, offerIdentityFingerprint, offerValueFingerprint } = require('../../external-calc-c01/v1/c01-readonly-bridge');
 const { partitionCandidates } = require('./auto-promotion-authority');
 const schema = require('./supplier-device-v0.schema.json');
 const knowledge = require('../../interpreter-core/v1/domains/apple-iphone-v0.knowledge.json');
@@ -26,6 +26,23 @@ function headers(origin){return {'content-type':'application/json; charset=utf-8
 function out(status,body,origin){return new Response(JSON.stringify(body),{status,headers:headers(origin)});}
 function bearer(request){const m=/^Bearer\s+(.+)$/i.exec(request.headers.get('authorization')||'');return m?m[1].trim():'';}
 function stableHash(value){return crypto.createHash('sha256').update(value,'utf8').digest('hex');}
+async function authenticatePreview(env,token){
+ const base=String(env.SUPABASE_URL||'').replace(/\/+$/,'');
+ const key=String(env.SUPABASE_ANON_KEY||'');
+ if(!base||!key)throw Object.assign(new Error('autenticacao indisponivel'),{code:'UNAUTHENTICATED',status:401});
+ const headers={apikey:key,authorization:'Bearer '+token};
+ const userResponse=await fetch(base+'/auth/v1/user',{headers});
+ if(!userResponse.ok)throw Object.assign(new Error('sessao invalida'),{code:'UNAUTHENTICATED',status:401});
+ const user=await userResponse.json();
+ if(!user?.id)throw Object.assign(new Error('sessao invalida'),{code:'UNAUTHENTICATED',status:401});
+ const params=new URLSearchParams({id:'eq.'+user.id,select:'tenant_id,papel,ativo',limit:'2'});
+ const profileResponse=await fetch(base+'/rest/v1/app_usuario?'+params,{headers});
+ if(!profileResponse.ok)throw Object.assign(new Error('perfil indisponivel'),{code:'UNAUTHENTICATED',status:401});
+ const rows=await profileResponse.json();
+ if(!Array.isArray(rows)||rows.length!==1||rows[0].ativo!==true||!rows[0].tenant_id)throw Object.assign(new Error('perfil inativo'),{code:'UNAUTHENTICATED',status:401});
+ if(!['dono','validador'].includes(rows[0].papel))throw Object.assign(new Error('acesso negado'),{code:'LIST_INTAKE_FORBIDDEN',status:403});
+ return {subject:user.id,tenant_id:rows[0].tenant_id};
+}
 function normalizedFilename(value,type){
  const name=typeof value==='string'&&value.trim()?value.trim():(type==='csv'?'lista.csv':'lista.txt');
  if(name.length>180)throw Object.assign(new Error('filename muito longo'),{code:'LIST_INTAKE_INVALID'});
@@ -33,8 +50,9 @@ function normalizedFilename(value,type){
 }
 function normalizeBody(value){
  if(!value||typeof value!=='object'||Array.isArray(value))throw Object.assign(new Error('body invalido'),{code:'LIST_INTAKE_INVALID'});
- const allowed=new Set(['filename','mime_type','content','supplier_id','batch_offset','expected_content_hash','expected_source_id']);
+ const allowed=new Set(['filename','mime_type','content','supplier_id','batch_offset','expected_content_hash','expected_source_id','mode']);
  for(const k of Object.keys(value))if(!allowed.has(k))throw Object.assign(new Error('campo nao permitido: '+k),{code:'LIST_INTAKE_INVALID'});
+ if(value.mode!==undefined&&!['preview','apply'].includes(value.mode))throw Object.assign(new Error('mode precisa ser preview ou apply'),{code:'LIST_INTAKE_INVALID'});
  if(typeof value.content!=='string'||!value.content.trim())throw Object.assign(new Error('lista vazia'),{code:'LIST_INTAKE_INVALID'});
  if(Buffer.byteLength(value.content,'utf8')>MAX_TEXT_BYTES)throw Object.assign(new Error('lista excede 2 MB'),{code:'LIST_INTAKE_TOO_LARGE'});
  if(value.batch_offset!==undefined&&(!Number.isSafeInteger(value.batch_offset)||value.batch_offset<0))throw Object.assign(new Error('batch_offset invalido'),{code:'LIST_INTAKE_INVALID'});
@@ -446,6 +464,73 @@ async function rpc(env,token,name,payload){
  if(!r.ok){const e=new Error(data?.message||data?.error||name+' failed');e.code=data?.message||data?.code||'LIST_INTAKE_PERSIST_FAILED';e.status=r.status;throw e;}
  return data;
 }
+function addAuditAmbiguity(queue,ambiguity){
+ const key=JSON.stringify([ambiguity.cause,ambiguity.sources]);
+ const exists=(queue.unresolved_ambiguities||[]).some(item=>JSON.stringify([item.cause,item.sources])===key);
+ if(exists)return;
+ queue.unresolved_ambiguities.push(ambiguity);
+}
+function recordUnrepresentedIntakeUncertainties(queue,canonical){
+ const lines=(canonical?.blocks||[]).map(block=>({
+   line_number:block?.provenance?.row,
+   raw:String(block?.text??'')
+ })).filter(line=>Number.isSafeInteger(line.line_number)&&line.raw.trim());
+ const knownCurrencyCodes=new Set(['USD','EUR','GBP','CAD','AUD','JPY','CHF','MXN']);
+ for(const line of lines){
+   const foreignMoney=/\b([A-Z]{3})\b\s*-?\s*\d[\d.,]*/u.exec(line.raw);
+   const currency=foreignMoney?.[1]?.toUpperCase();
+   const candidateHasPrice=(queue.candidates||[]).some(candidate=>(candidate.review_evidence?.field_sources?.price||[]).includes(line.line_number));
+   if(currency&&knownCurrencyCodes.has(currency)&&!candidateHasPrice){
+     addAuditAmbiguity(queue,{
+       ambiguity_id:`intake-foreign-currency-line-${line.line_number}`,
+       cause:'foreign_currency_requires_review',
+       field:'price',
+       raw:line.raw,
+       sources:[line.line_number],
+       candidates:[],
+       context:{currency,amount_unconverted:true}
+     });
+   }
+ }
+
+ const timestampedMessages=lines.map(line=>{
+   const match=/^\s*\[(\d{1,2}\/\d{1,2}\/\d{4},\s*\d{1,2}:\d{2})\]\s*([^:]+):\s*(.*?)\s*$/u.exec(line.raw);
+   if(!match)return null;
+   const message=match[3];
+   const hasProduct=/\b(?:iPhone|MacBook|iPad|Watch|Poco|Redmi|Xiaomi|Galaxy|Samsung)\b|Produto\s*«/iu.test(message);
+   const hasMoney=/(?:R\s*\$|US\s*\$|\b(?:USD|EUR|GBP|CAD|AUD|JPY|CHF|MXN|BRL)\b|€|£)\s*-?\s*\d/iu.test(message);
+   if(hasProduct===hasMoney)return null;
+   return {line,timestamp:match[1],sender:match[2].trim(),fragment_type:hasProduct?'product_without_linked_price':'price_without_linked_product'};
+ }).filter(Boolean);
+ for(const message of timestampedMessages){
+   addAuditAmbiguity(queue,{
+     ambiguity_id:`intake-unlinked-chat-line-${message.line.line_number}`,
+     cause:'chat_offer_fragment_unlinked',
+     field:message.fragment_type==='product_without_linked_price'?'model':'price',
+     raw:message.line.raw,
+     sources:[message.line.line_number],
+     candidates:[],
+     context:{timestamp:message.timestamp,sender:message.sender,fragment_type:message.fragment_type,no_cross_message_join:true}
+   });
+ }
+
+ const unidentifiedHeader=lines.find(line=>/fornecedor\s+n[aã]o\s+identificado/iu.test(line.raw));
+ const signature=lines.find(line=>/^\s*assinatura\s*:/iu.test(line.raw));
+ const product=lines.find(line=>/^\s*produto\s*:/iu.test(line.raw));
+ if(unidentifiedHeader&&signature&&product){
+   addAuditAmbiguity(queue,{
+     ambiguity_id:`intake-unresolved-supplier-signature-${signature.line_number}`,
+     cause:'supplier_identity_unresolved',
+     field:'supplier',
+     raw:[unidentifiedHeader.raw,signature.raw,product.raw].join('\n'),
+     sources:[unidentifiedHeader.line_number,signature.line_number,product.line_number],
+     candidates:[],
+     context:{header_unidentified:true,signature_line:signature.line_number,product_line:product.line_number,signature_is_not_binding:true}
+   });
+ }
+ queue.metrics={...(queue.metrics||{}),unresolved_ambiguities:queue.unresolved_ambiguities.length};
+ return queue;
+}
 function buildQueue(body){
  const tentative=normalizedFilename(body.filename,'txt');
  const type=sourceType(tentative,body.mime_type);
@@ -465,6 +550,14 @@ function buildQueue(body){
  const source_id='source_'+identityHash.slice(0,24);
  const bundle=refineInterpreterDiagnostics(expandColorVariants(finalizeBundleIdentity(interpretResolved({document:raw,schema,knowledge:null}))));
  const queue=mapBundleToC01ReviewQueue(bundle,{analysis_id,source_id,currency:'BRL'});
+ if(type==='txt')recordUnrepresentedIntakeUncertainties(queue,canonical);
+ if(body.supplier_id){
+   for(const candidate of queue.candidates){
+     candidate.interpreted_offer.supplier_id=body.supplier_id;
+     candidate.offer_identity_fingerprint=offerIdentityFingerprint(candidate.interpreted_offer);
+     candidate.offer_value_fingerprint=offerValueFingerprint(candidate.interpreted_offer);
+   }
+ }
  return {type,filename,canonical,queue,analysis_id,source_id};
 }
 async function processListIntakeCommand({env,token,rawCommand}={}){
@@ -472,8 +565,49 @@ async function processListIntakeCommand({env,token,rawCommand}={}){
  if(!token)throw Object.assign(new Error('autenticacao obrigatoria'),{code:'UNAUTHENTICATED',status:401});
  const command=normalizeBody(rawCommand);
  const built=buildQueue(command);
- const partition=partitionCandidates(built.queue);
- const all=[...partition.auto.map(item=>({kind:'auto',item})),...partition.review.map(item=>({kind:'review',item}))];
+ if(command.mode==='preview'){
+   if(command.batch_offset!==undefined||command.expected_content_hash||command.expected_source_id){
+     throw Object.assign(new Error('preview nao aceita cursor de aplicacao'),{code:'LIST_INTAKE_INVALID'});
+   }
+   const partition=partitionCandidates(built.queue,{
+     supplierBindingAuthorized:false,
+     supplierId:command.supplier_id
+   });
+   const project=entry=>{
+     const item=entry.item||entry;
+     return {
+       offer_id:item.candidate.offer_id,
+       line_numbers:item.candidate.review_evidence?.source_lines?.map(line=>line.line_number)||[],
+       model:item.candidate.interpreted_offer?.model?.label||null,
+       capacity_gb:item.candidate.interpreted_offer?.capacity_gb??null,
+       condition:item.candidate.interpreted_offer?.condition||null,
+       color:item.candidate.interpreted_offer?.color||null,
+       price:item.candidate.interpreted_offer?.price||null,
+       reasons:item.assessment.reasons
+     };
+   };
+   return {
+     mode:'PREVIEW',analysis_id:built.analysis_id,source_id:built.source_id,
+     supplier_id:command.supplier_id,source_type:built.type,filename:built.filename,
+     content_hash:built.canonical.source.content_hash,candidates:built.queue.candidates.length,
+     persisted:0,auto_promoted:0,review_required:partition.review.length,
+     eligible:partition.auto.map(project),needs_review:partition.review.map(project),
+     review_reasons:partition.review.reduce((out,entry)=>{
+       for(const reason of entry.assessment.reasons)out[reason]=(out[reason]||0)+1;
+       return out;
+     },{}),idempotent:0,unresolved_ambiguities:built.queue.unresolved_ambiguities.length,
+     invalid_items:built.queue.invalid_items.length,warnings:built.queue.warnings
+   };
+ }
+ if(command.mode==='apply'&&(!command.expected_content_hash||!command.expected_source_id)){
+   throw Object.assign(new Error('aplicacao exige a pre-visualizacao da mesma lista e fornecedor'),{code:'LIST_INTAKE_PREVIEW_REQUIRED',status:409});
+ }
+ if(command.mode==='apply'&&!command.supplier_id){
+   throw Object.assign(new Error('aplicacao exige fornecedor resolvido'),{code:'LIST_INTAKE_SUPPLIER_REQUIRED',status:409});
+ }
+ if(command.mode==='apply'&&(command.expected_source_id!==built.source_id||command.expected_content_hash!==built.canonical.source.content_hash)){
+   throw Object.assign(new Error('lista ou fornecedor mudou desde a pre-visualizacao'),{code:'LIST_INTAKE_SOURCE_CHANGED',status:409});
+ }
  const bounded=command.batch_offset!==undefined;
  const offset=bounded?command.batch_offset:0;
  if(bounded&&command.expected_source_id!==undefined&&command.expected_source_id!==built.source_id){
@@ -482,10 +616,20 @@ async function processListIntakeCommand({env,token,rawCommand}={}){
  if(bounded&&command.expected_content_hash!==undefined&&command.expected_content_hash!==built.canonical.source.content_hash){
    throw Object.assign(new Error('lista alterada durante a ingestao; nenhuma oferta gravada nesta etapa'),{code:'LIST_INTAKE_SOURCE_CHANGED',status:409});
  }
- if(offset>all.length||offset%8!==0)throw Object.assign(new Error('offset fora da sequencia de lotes'),{code:'LIST_INTAKE_INVALID'});
+ if(offset>built.queue.candidates.length||offset%8!==0)throw Object.assign(new Error('offset fora da sequencia de lotes'),{code:'LIST_INTAKE_INVALID'});
+ let supplierBindingAuthorized=false;
  if(command.supplier_id){
-   await rpc(env,token,'extcalc_bind_source_supplier_v0',{p_source_id:built.source_id,p_supplier_id:command.supplier_id});
+   const binding=await rpc(env,token,'extcalc_bind_source_supplier_v0',{p_source_id:built.source_id,p_supplier_id:command.supplier_id});
+   if(binding?.ok!==true||binding.source_id!==built.source_id||binding.supplier_id!==command.supplier_id){
+     throw Object.assign(new Error('confirmacao de vinculo fornecedor/origem invalida'),{code:'LIST_INTAKE_SUPPLIER_BINDING_ACK_INVALID',status:502});
+   }
+   supplierBindingAuthorized=true;
  }
+ const partition=partitionCandidates(built.queue,{
+   supplierBindingAuthorized,
+   supplierId:command.supplier_id
+ });
+ const all=[...partition.auto.map(item=>({kind:'auto',item})),...partition.review.map(item=>({kind:'review',item}))];
  const batch=bounded?all.slice(offset,offset+8):all;
  let persisted=0,idempotent=0,auto_promoted=0,review_required=0;
  const review_reasons={};
@@ -513,6 +657,7 @@ async function processListIntakeCommand({env,token,rawCommand}={}){
  }
 
  return {
+   mode:'APPLIED',
    analysis_id:built.analysis_id,
    source_id:built.source_id,
    supplier_id:command.supplier_id,
@@ -543,11 +688,13 @@ function createListIntakeApiV0({env}={}){
    try{
     const token=bearer(request);if(!token)return out(401,{error:{code:'UNAUTHENTICATED',message:'autenticacao obrigatoria'}},origin);
     let raw;try{raw=await request.json();}catch{throw Object.assign(new Error('JSON invalido'),{code:'LIST_INTAKE_INVALID'});}
+    if(!['preview','apply'].includes(raw?.mode))throw Object.assign(new Error('a lista precisa ser pre-visualizada antes da aplicacao'),{code:'LIST_INTAKE_PREVIEW_REQUIRED',status:409});
+    if(raw.mode==='preview')await authenticatePreview(env,token);
     const intake=await processListIntakeCommand({env,token,rawCommand:raw});
     return out(200,{api_version:API_VERSION,intake},origin);
    }catch(e){
     const code=e?.code||'LIST_INTAKE_FAILED';
-    const status=e?.status===401||code==='UNAUTHENTICATED'?401:e?.status===403||String(e?.message||'').includes('FORBIDDEN')?403:code==='LIST_INTAKE_SOURCE_CHANGED'||code==='EXTCALC_REVIEW_CANDIDATE_CONFLICT'?409:code==='LIST_INTAKE_TOO_LARGE'?413:code==='XLSX_NOT_ACTIVATED'?422:code==='LIST_INTAKE_PERSIST_ACK_INVALID'?502:400;
+    const status=e?.status===401||code==='UNAUTHENTICATED'?401:e?.status===403||String(e?.message||'').includes('FORBIDDEN')?403:code==='LIST_INTAKE_SOURCE_CHANGED'||code==='LIST_INTAKE_PREVIEW_REQUIRED'||code==='EXTCALC_REVIEW_CANDIDATE_CONFLICT'?409:code==='LIST_INTAKE_TOO_LARGE'?413:code==='XLSX_NOT_ACTIVATED'?422:code==='LIST_INTAKE_PERSIST_ACK_INVALID'||code==='LIST_INTAKE_SUPPLIER_BINDING_ACK_INVALID'?502:400;
     return out(status,{error:{code,message:e instanceof Error?e.message:'falha na entrada da lista'}},origin);
    }
   }
