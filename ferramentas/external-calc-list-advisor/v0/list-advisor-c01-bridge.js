@@ -72,11 +72,33 @@ function makeTrace(offer, lines) {
   if(offer.variant) trace.push({field:'variant',chosen:offer.variant,sources:lines,derived_from:[],rules:['list_advisor:structured_output'],alternatives:[],score});
   return trace;
 }
+// Guardas contra leitura inventada (04/12/2026). A IA so propoe: oferta cujo trecho nao
+// existe literalmente na lista, sem preco, ou cujo preco nao aparece no proprio trecho
+// vira ambiguidade, nunca candidato.
+const AI_REVIEW_REASON='ai_read_requires_human_review';
+function collapse(text) {
+  return String(text||'').normalize('NFC').replace(/\s+/g,' ').trim().toLowerCase();
+}
+function screenOffer(offer,content) {
+  if(!Number.isSafeInteger(offer.price_amount_minor)||offer.price_amount_minor<=0) return 'price_missing';
+  const excerpt=collapse(offer.source_excerpt);
+  if(!excerpt||!collapse(content).includes(excerpt)) return 'excerpt_not_in_source';
+  const reais=String(Math.floor(offer.price_amount_minor/100));
+  if(!String(offer.source_excerpt).replace(/\D+/g,'').includes(reais)) return 'price_not_in_excerpt';
+  return null;
+}
 function bridgeListAdvisorToC01({interpretation,content,analysis_id,source_id,supplier_id}) {
   if(!interpretation||interpretation.contract_version!=='external-calc-list-advisor/v0') throw new Error('List Advisor interpretation v0 obrigatoria');
   if(interpretation.supplier_id!==supplier_id) throw new Error('supplier_id divergente');
   const sourceLines=String(content).split(/\r?\n/);
-  const candidates=interpretation.offers.map((offer,index)=>{
+  const screened=[];
+  const accepted=[];
+  interpretation.offers.forEach((offer,index)=>{
+    const cause=screenOffer(offer,content);
+    if(cause) screened.push({offer,index,cause});
+    else accepted.push({offer,index});
+  });
+  const candidates=accepted.map(({offer,index})=>{
     const lines=lineNumbersForExcerpt(content,offer.source_excerpt);
     const model=normalizeModel(offer.model);
     const interpretedOffer={
@@ -148,7 +170,14 @@ function bridgeListAdvisorToC01({interpretation,content,analysis_id,source_id,su
     raw:item.source_excerpt,
     reason:item.reason,
     sources:lineNumbersForExcerpt(content,item.source_excerpt)
-  }));
+  })).concat(screened.map(({offer,index,cause})=>({
+    ambiguity_id:stableId('amb',analysis_id,source_id,'screen',index,cause),
+    field:cause==='price_missing'||cause==='price_not_in_excerpt'?'price':'source_excerpt',
+    cause,
+    raw:String(offer.source_excerpt||'').slice(0,500),
+    reason:'oferta lida pela IA recusada pela guarda: '+cause,
+    sources:lineNumbersForExcerpt(content,offer.source_excerpt)
+  })));
   const queue={
     contract_version:CONTRACT_VERSION+'/queue',
     analysis_id,
@@ -167,7 +196,16 @@ function bridgeListAdvisorToC01({interpretation,content,analysis_id,source_id,su
       invalid_items:0
     }
   };
-  return {queue,partition:partitionCandidates(queue)};
+  // Nada lido pela IA e aceito sozinho: o que a regra automatica aprovaria vai para revisao.
+  const raw=partitionCandidates(queue);
+  const partition={
+    auto:[],
+    review:[...raw.review,...raw.auto.map(entry=>({
+      candidate:entry.candidate,
+      assessment:{...entry.assessment,eligible:false,reasons:[...(entry.assessment?.reasons||[]),AI_REVIEW_REASON]}
+    }))]
+  };
+  return {queue,partition};
 }
 
 function createPostgresAdvisorC01Sink(options={}) {
@@ -213,7 +251,9 @@ function createPostgresAdvisorC01Sink(options={}) {
 }
 
 module.exports={
+  AI_REVIEW_REASON,
   ENGINE_VERSION,
+  screenOffer,
   lineNumbersForExcerpt,
   bridgeListAdvisorToC01,
   createPostgresAdvisorC01Sink

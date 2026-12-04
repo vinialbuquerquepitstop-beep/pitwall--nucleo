@@ -151,12 +151,13 @@ function excluded() {
     );
   });
 
-  await check('repository envia somente p_reviewed para RPC', async () => {
+  await check('repository envia somente p_reviewed por canal server-only', async () => {
     let captured = null;
     const repository = createPostgresReviewResultRepository({
       supabaseUrl: 'https://example.supabase.co',
       anonKey: 'anon-fixture',
       accessToken: 'jwt-fixture',
+      internalSecret: 'internal-test-secret',
       fetchImpl: async (url, init) => {
         captured = { url, init };
         return new Response(JSON.stringify({
@@ -177,12 +178,30 @@ function excluded() {
     });
 
     assert.strictEqual(result.ok, true);
-    assert.ok(captured.url.endsWith('/rest/v1/rpc/extcalc_persist_review_result_v0'));
+    assert.ok(captured.url.endsWith('/functions/v1/extcalc-persist-review-result'));
+    assert.strictEqual(captured.init.headers['x-extcalc-internal-secret'], 'internal-test-secret');
     const body = JSON.parse(captured.init.body);
     assert.deepStrictEqual(Object.keys(body), ['p_reviewed']);
     assert.strictEqual(body.p_reviewed.analysis_id, accepted().analysis_id);
     assert.strictEqual(JSON.stringify(body).includes('tenant_id'), false);
     assert.strictEqual(JSON.stringify(body).includes('actor_ref'), false);
+  });
+
+  await check('repository sem segredo server-only falha fechado antes da rede', async () => {
+    let requests = 0;
+    const repository = createPostgresReviewResultRepository({
+      supabaseUrl: 'https://example.supabase.co',
+      anonKey: 'anon-fixture',
+      accessToken: 'jwt-fixture',
+      fetchImpl: async () => { requests += 1; throw new Error('unexpected network call'); }
+    });
+    await assert.rejects(repository.persistReview({
+      tenant_id: TENANT,
+      actor_ref: ACTOR,
+      candidate: candidate(),
+      reviewed: accepted()
+    }), error => error.code === 'REVIEW_PERSISTENCE_NOT_CONFIGURED');
+    assert.strictEqual(requests, 0);
   });
 
   await check('GET de reconciliacao filtra tenant e referencia e devolve snapshot persistido', async () => {
@@ -376,6 +395,7 @@ function excluded() {
         supabaseUrl: 'https://example.supabase.co',
         anonKey: 'anon-fixture',
         accessToken: 'jwt-fixture',
+        internalSecret: 'internal-test-secret',
         fetchImpl: async () => new Response(JSON.stringify({ message }), { status: 400 })
       });
       await assert.rejects(
@@ -391,6 +411,7 @@ function excluded() {
         supabaseUrl: 'https://example.supabase.co',
         anonKey: 'anon-fixture',
         accessToken: 'jwt-fixture',
+        internalSecret: 'internal-test-secret',
         fetchImpl: async () => new Response(JSON.stringify(payload), { status: 400 })
       });
       return repository.persistReview({ tenant_id: TENANT, actor_ref: ACTOR, candidate: candidate(), reviewed: accepted() });
@@ -426,6 +447,7 @@ function excluded() {
       supabaseUrl: 'https://example.supabase.co',
       anonKey: 'anon-fixture',
       accessToken: 'jwt-fixture',
+      internalSecret: 'internal-test-secret',
       fetchImpl
     });
     await assert.rejects(

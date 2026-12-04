@@ -50,6 +50,7 @@ const { createAdvisorRuntimeSource, createAdvisorRuntimeService } = require('../
 const { ADAPTER_VERSION: OPENAI_ADAPTER_VERSION, createOpenAIAdvisorProvider } = require('../../external-calc-ai-advisor/v0/openai-provider');
 const { createListAdvisorService, createPostgresSupplierContextSource } = require('../../external-calc-list-advisor/v0/list-advisor');
 const { createOpenAIListAdvisorProvider } = require('../../external-calc-list-advisor/v0/openai-list-provider');
+const { createAnthropicListAdvisorProvider } = require('../../external-calc-list-advisor/v0/anthropic-list-provider');
 const { createPostgresAdvisorC01Sink } = require('../../external-calc-list-advisor/v0/list-advisor-c01-bridge');
 const { PATH: LIST_ADVISOR_PATH, createListAdvisorApiV0 } = require('../../external-calc-list-advisor/v0/list-advisor-api');
 
@@ -241,7 +242,36 @@ function advisorServerConfig(env) {
   };
 }
 
+function envText(env, name) {
+  return typeof env?.[name] === 'string' ? env[name].trim() : '';
+}
+
 function listAdvisorServerConfig(env) {
+  // Decisao do owner (04/12/2026): o List Advisor pode usar a Messages API da Anthropic
+  // por intermediario (MWAPI). Sem EXTCALC_LIST_ADVISOR_PROVIDER, segue OpenAI como antes.
+  const provider = envText(env, 'EXTCALC_LIST_ADVISOR_PROVIDER').toLowerCase() || 'openai';
+  if (provider === 'anthropic') {
+    const baseUrl = envText(env, 'ANTHROPIC_BASE_URL');
+    const authToken = envText(env, 'ANTHROPIC_AUTH_TOKEN');
+    // Economia (04/12/2026, medido nas 17 listas sinteticas pelo MWAPI): Sonnet 5.5 com effort
+    // low acertou 88/94, igual ao Opus 5.5 high, por 45% do custo. Haiku 5.5 saiu instavel
+    // (2-3 listas com JSON fora do contrato, ate uma lista de 65 ofertas perdida inteira).
+    const model = envText(env, 'EXTCALC_LIST_ADVISOR_ANTHROPIC_MODEL') || 'claude-sonnet-5-5';
+    const promptVersion = envText(env, 'EXTCALC_LIST_ADVISOR_PROMPT_VERSION') || 'external-calc-list-advisor-prompt/anthropic-v0';
+    return {
+      provider,
+      configured: Boolean(baseUrl && authToken && model),
+      baseUrl: baseUrl || null,
+      authToken: authToken || null,
+      model,
+      promptVersion,
+      effort: envText(env, 'EXTCALC_LIST_ADVISOR_EFFORT') || 'low',
+      apiVersion: envText(env, 'EXTCALC_LIST_ADVISOR_ANTHROPIC_VERSION') || undefined
+    };
+  }
+  if (provider !== 'openai') {
+    return { provider, configured: false };
+  }
   const apiKey = typeof env?.OPENAI_API_KEY === 'string'
     ? env.OPENAI_API_KEY.trim()
     : '';
@@ -253,6 +283,7 @@ function listAdvisorServerConfig(env) {
     : 'external-calc-list-advisor-prompt/v0';
 
   return {
+    provider,
     configured: Boolean(apiKey && model && promptVersion),
     apiKey: apiKey || null,
     model: model || null,
@@ -384,6 +415,7 @@ function createExternalCalcWorkerRuntime(options = {}) {
         supabaseUrl: config.supabaseUrl,
         anonKey: config.anonKey,
         accessToken,
+        internalSecret: env.EXTCALC_REVIEW_PERSIST_SECRET,
         fetchImpl
       });
 
@@ -448,12 +480,22 @@ function createExternalCalcWorkerRuntime(options = {}) {
           accessToken,
           fetchImpl
         });
-        const listAdvisorProvider = createOpenAIListAdvisorProvider({
-          apiKey: listAdvisorConfig.apiKey,
-          model: listAdvisorConfig.model,
-          promptVersion: listAdvisorConfig.promptVersion,
-          fetchImpl
-        });
+        const listAdvisorProvider = listAdvisorConfig.provider === 'anthropic'
+          ? createAnthropicListAdvisorProvider({
+              baseUrl: listAdvisorConfig.baseUrl,
+              authToken: listAdvisorConfig.authToken,
+              model: listAdvisorConfig.model,
+              promptVersion: listAdvisorConfig.promptVersion,
+              effort: listAdvisorConfig.effort,
+              apiVersion: listAdvisorConfig.apiVersion,
+              fetchImpl
+            })
+          : createOpenAIListAdvisorProvider({
+              apiKey: listAdvisorConfig.apiKey,
+              model: listAdvisorConfig.model,
+              promptVersion: listAdvisorConfig.promptVersion,
+              fetchImpl
+            });
         const listAdvisorC01Sink = createPostgresAdvisorC01Sink({
           supabaseUrl: config.supabaseUrl,
           anonKey: config.anonKey,

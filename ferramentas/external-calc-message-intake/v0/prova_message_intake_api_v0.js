@@ -1,0 +1,141 @@
+'use strict';
+// Rota de entrada de listas do WhatsApp, com Edge Function falsa. Sem rede, sem banco.
+const assert = require('assert');
+const { createMessageIntakeApiV0, hmacHex, MESSAGE_PATH, SUPPLIER_PATH, CONTRACT } = require('./message-intake-api');
+
+const SECRET = 'segredo-do-bot-de-teste';
+const NOW = 1796400000;
+const env = {
+  EXTCALC_MESSAGE_INTAKE_SECRET: SECRET, EXTCALC_MESSAGE_EDGE_SECRET: 'segredo-edge',
+  SUPABASE_URL: 'http://supa.local', SUPABASE_ANON_KEY: 'anon', EXTCALC_INBOX_BASE_URL: 'https://calc.exemplo/'
+};
+// Formato da lista sintetica D01 (dados ficticios), que o leitor por regras le sem erro.
+const LISTA = 'Sintético Aurora — ATACADO\n\niPhone 15 128GB Lacrado\n🎨 Preto\n💰 R$ 4.150,00\n\niPhone 16 256GB Novo\n🎨 Branco\n💰 R$ 5.320,00\n';
+const INBOX = '11111111-2222-4333-8444-555555555555';
+const SUP = '66666666-7777-4888-8999-aaaaaaaaaaaa';
+
+function edgeStub(state) {
+  return async (url, init) => {
+    state.calls.push({ url, init, body: JSON.parse(init.body) });
+    const reply = state.reply(JSON.parse(init.body));
+    return { ok: reply.status < 300, status: reply.status, json: async () => reply.body };
+  };
+}
+async function call(path, body, { secret = SECRET, ts = NOW, state, tamper } = {}) {
+  const raw = JSON.stringify(body);
+  const sig = 'sha256=' + await hmacHex(secret, ts + '.' + raw);
+  const req = new Request('https://w.local' + path, {
+    method: 'POST', body: tamper ? raw.replace('4.150', '4.999') : raw,
+    headers: { 'x-pitsquad-signature': sig, 'x-pitsquad-timestamp': String(ts), 'content-type': 'application/json' }
+  });
+  const api = createMessageIntakeApiV0({ env, fetchImpl: edgeStub(state), now: () => NOW });
+  const res = await api.handle(req);
+  return { status: res.status, body: await res.json() };
+}
+function msg(extra = {}) {
+  return { contrato: CONTRACT, mensagem: { id: 'wamid.1', chatId: '120363@g.us', remetente: '5521999990001', tipo: 'texto',
+    texto: LISTA, ...extra } };
+}
+function putOk() {
+  return { status: 200, body: { ok: true, idempotent: false, inbox_id: INBOX, estado: 'AGUARDA_FORNECEDOR',
+    suppliers: [{ supplier_id: SUP, name: 'Alfa' }, { supplier_id: 'b'.repeat(8) + '-0000-4000-8000-' + '0'.repeat(12), name: 'Beta' }] } };
+}
+
+let n = 0;
+const checks = [];
+function check(name, fn) { checks.push([name, fn]); }
+
+check('texto assinado vira caixa AGUARDA_FORNECEDOR com resumo e pergunta numerada', async () => {
+  const state = { calls: [], reply: putOk };
+  const r = await call(MESSAGE_PATH, msg(), { state });
+  assert.strictEqual(r.status, 200, JSON.stringify(r.body));
+  assert.strictEqual(r.body.status, 'AGUARDA_FORNECEDOR');
+  assert.ok(r.body.resumo.ofertas >= 1, JSON.stringify(r.body.resumo));
+  assert.deepStrictEqual(r.body.fornecedores.map(f => f.n), [1, 2]);
+  assert.ok(r.body.resposta.includes('1. Alfa') && r.body.resposta.includes('De qual fornecedor'));
+  const c = state.calls[0];
+  assert.strictEqual(c.url, 'http://supa.local/functions/v1/extcalc-message-intake');
+  assert.strictEqual(c.init.headers['x-extcalc-internal-secret'], 'segredo-edge');
+  assert.strictEqual(c.body.action, 'put');
+  assert.strictEqual(c.body.telefone, '5521999990001');
+  assert.ok(!('tenant_id' in c.body) && !('user_id' in c.body), 'tenant nunca vai no payload');
+});
+
+check('assinatura errada, corpo alterado depois de assinar e timestamp velho: 401 sem chamar a Edge', async () => {
+  for (const opt of [{ secret: 'outro' }, { tamper: true }, { ts: NOW - 301 }]) {
+    const state = { calls: [], reply: putOk };
+    const r = await call(MESSAGE_PATH, msg(), { state, ...opt });
+    assert.strictEqual(r.status, 401, JSON.stringify(opt));
+    assert.strictEqual(state.calls.length, 0);
+  }
+});
+
+check('imagem, PDF e xlsx respondem NAO_SUPORTADO sem gravar', async () => {
+  const cases = [
+    [{ tipo: 'imagem', texto: undefined }, 'IMAGEM'],
+    [{ tipo: 'documento', texto: undefined, arquivo: { mimetype: 'application/pdf', nome: 'tabela.pdf' } }, 'PDF'],
+    [{ tipo: 'documento', texto: undefined, arquivo: { mimetype: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', nome: 't.xlsx' } }, 'PLANILHA']
+  ];
+  for (const [extra, motivo] of cases) {
+    const state = { calls: [], reply: putOk };
+    const r = await call(MESSAGE_PATH, msg(extra), { state });
+    assert.strictEqual(r.body.status, 'NAO_SUPORTADO');
+    assert.strictEqual(r.body.motivo, motivo);
+    assert.strictEqual(state.calls.length, 0);
+  }
+});
+
+check('CSV em base64 vira conteudo text/csv', async () => {
+  const state = { calls: [], reply: putOk };
+  const body = msg({ tipo: 'documento', texto: undefined, arquivo: { mimetype: 'text/csv', nome: 'lista.csv' } });
+  body.arquivoBase64 = Buffer.from('modelo;preco\niPhone 15 128GB;4150\n').toString('base64');
+  const r = await call(MESSAGE_PATH, body, { state });
+  assert.strictEqual(r.status, 200);
+  assert.strictEqual(state.calls[0].body.mime_type, 'text/csv');
+  assert.ok(state.calls[0].body.content.startsWith('modelo;preco'));
+});
+
+check('escolha do fornecedor devolve PRONTA, nome e link', async () => {
+  const state = { calls: [], reply: () => ({ status: 200, body: { ok: true, inbox_id: INBOX, estado: 'PRONTA', supplier_name: 'Alfa' } }) };
+  const r = await call(SUPPLIER_PATH, { contrato: CONTRACT, inbox_id: INBOX, supplier_id: SUP, chatId: '120363@g.us', remetente: '5521988880002' }, { state });
+  assert.strictEqual(r.status, 200);
+  assert.strictEqual(r.body.status, 'PRONTA');
+  assert.strictEqual(r.body.link, 'https://calc.exemplo/caixa?inbox=' + INBOX);
+  assert.strictEqual(state.calls[0].body.action, 'set_supplier');
+});
+
+check('remetente ou grupo desconhecido: 403 com codigo, para o bot ficar calado', async () => {
+  const state = { calls: [], reply: () => ({ status: 403, body: { ok: false, code: 'EXTCALC_MSG_SENDER_UNKNOWN' } }) };
+  const r = await call(MESSAGE_PATH, msg(), { state });
+  assert.strictEqual(r.status, 403);
+  assert.strictEqual(r.body.error.code, 'EXTCALC_MSG_SENDER_UNKNOWN');
+});
+
+check('mensagem repetida ja com fornecedor responde o estado, sem nova pergunta', async () => {
+  const state = { calls: [], reply: () => ({ status: 200, body: { ok: true, idempotent: true, inbox_id: INBOX, estado: 'PRONTA', supplier_id: SUP, suppliers: [] } }) };
+  const r = await call(MESSAGE_PATH, msg(), { state });
+  assert.strictEqual(r.body.status, 'PRONTA');
+  assert.strictEqual(r.body.idempotente, true);
+  assert.ok(!r.body.fornecedores);
+});
+
+check('sem configuracao responde 503 e nao chama a Edge; resposta de erro nao ecoa a lista', async () => {
+  const state = { calls: [], reply: putOk };
+  const api = createMessageIntakeApiV0({ env: { ...env, EXTCALC_MESSAGE_EDGE_SECRET: '' }, fetchImpl: edgeStub(state), now: () => NOW });
+  const raw = JSON.stringify(msg());
+  const res = await api.handle(new Request('https://w.local' + MESSAGE_PATH, { method: 'POST', body: raw,
+    headers: { 'x-pitsquad-signature': 'sha256=' + await hmacHex(SECRET, NOW + '.' + raw), 'x-pitsquad-timestamp': String(NOW) } }));
+  const text = await res.text();
+  assert.strictEqual(res.status, 503);
+  assert.strictEqual(state.calls.length, 0);
+  assert.ok(!text.includes('4.150'));
+});
+
+(async () => {
+  for (const [name, fn] of checks) {
+    await fn();
+    n += 1;
+    console.log('OK ' + n + ' - ' + name);
+  }
+  console.log('EXTERNAL_CALC_MESSAGE_INTAKE_API_V0=PASS checks=' + n);
+})().catch(e => { console.error('FAIL: ' + e.message); process.exit(1); });

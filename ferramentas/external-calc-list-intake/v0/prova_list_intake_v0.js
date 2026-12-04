@@ -58,7 +58,8 @@ assert.strictEqual(onCellScoped.queue.candidates.length,8);
 assert.deepStrictEqual(onCellScoped.queue.candidates.map(c=>c.interpreted_offer.price.amount_minor),
  [710000,690000,670000,430000,430000,420000,425000,480000]);
 assert.deepStrictEqual(onCellScoped.queue.candidates.map(c=>c.interpreted_offer.color),
- ['Branco','Prata','Prata','Branco','Rosa','Teal','Preto','Prata']);
+ // Dono, 04/12/2026: "anatel nao pode se perder". Antes esta linha esperava 'Branco' (Anatel perdido).
+ ['Branco Anatel','Prata','Prata','Branco','Rosa','Teal','Preto','Prata']);
 const onCellAssessment=partitionCandidates(onCellScoped.queue);
 assert.strictEqual(onCellAssessment.review.length,8,'preços sem moeda explícita devem ficar para revisão');
 assert.ok(onCellAssessment.review.every(x=>x.assessment.reasons.includes('CURRENCY_NOT_EXPLICIT')));

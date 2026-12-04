@@ -89,6 +89,7 @@ function createPostgresReviewResultRepository(options = {}) {
   const supabaseUrl = assertNonEmpty(options.supabaseUrl, 'supabaseUrl');
   const anonKey = assertNonEmpty(options.anonKey, 'anonKey');
   const accessToken = assertNonEmpty(options.accessToken, 'accessToken');
+  const internalSecret = typeof options.internalSecret === 'string' ? options.internalSecret.trim() : '';
   const fetchImpl = options.fetchImpl || globalThis.fetch;
   if (typeof fetchImpl !== 'function') throw new Error('fetchImpl obrigatorio');
 
@@ -280,14 +281,22 @@ function createPostgresReviewResultRepository(options = {}) {
 
     async persistReview(args) {
       const normalized = assertReviewResult(args);
+      if (!internalSecret) {
+        const error = new Error('REVIEW_PERSISTENCE_NOT_CONFIGURED: canal server-only ausente.');
+        error.code = 'REVIEW_PERSISTENCE_NOT_CONFIGURED';
+        throw error;
+      }
       let response;
       let payload;
       try {
         response = await fetchImpl(
-          joinUrl(supabaseUrl, '/rest/v1/rpc/extcalc_persist_review_result_v0'),
+          joinUrl(supabaseUrl, '/functions/v1/extcalc-persist-review-result'),
           {
             method: 'POST',
-            headers: authHeaders(anonKey, accessToken),
+            headers: {
+              ...authHeaders(anonKey, accessToken),
+              'x-extcalc-internal-secret': internalSecret
+            },
             body: JSON.stringify({ p_reviewed: normalized.reviewed })
           }
         );

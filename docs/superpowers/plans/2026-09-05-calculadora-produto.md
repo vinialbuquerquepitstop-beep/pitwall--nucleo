@@ -1642,7 +1642,43 @@ Objetivo: o lojista encaminha texto ou arquivo de lista ao bot, recebe resumo da
 - [ ] **7.5 WhatsApp Business como adaptador posterior.** Usar webhook oficial da Meta com assinatura validada, verificacao de desafio, idempotencia por message ID, consentimento/identidade verificados e os mesmos limites, proveniencia, armazenamento privado e previa autenticada. O webhook de aquisicao do PitSquad nao deve encaminhar conteudo para a calculadora.
 - [ ] **7.6 Provas.** Fixture sintetica: mensagem aceita, remetente desconhecido recusado, tenant cruzado recusado, repeticao idempotente, payload/arquivo grande ou tipo nao suportado recusado, assinatura invalida recusada, falha de armazenamento sem perda silenciosa, nenhuma decisao/escrita comercial automatica e cobertura do readback no FE. Provar Telegram antes de iniciar WhatsApp.
 
+- **Decisao do owner (04/12/2026), contra a recomendacao:** a interpretacao por IA usa a Messages API pelo intermediario MWAPI, nao a API oficial; sem leitura de imagem por enquanto. Salvaguardas no codigo: oferta lida pela IA nunca e autoaceita (vai para revisao), e e recusada quando o trecho citado nao existe literalmente na lista ou o preco nao aparece nele. Prova: `ferramentas/external-calc-list-advisor/v0/prova_list_advisor_anthropic_v0.js`.
+
 **Portao do Bloco 7:** lista sintetica percorre mensagem -> identidade do tenant -> intake existente -> resumo -> previa autenticada; repeticao nao duplica, nenhuma loja ve outra, nenhum preco/catalogo muda sem confirmacao no fluxo existente, e export bruto nao aparece no repositorio nem em logs. Antes de piloto, owner define politica de retencao/exclusao do anexo e escolhe conta/bot oficial; credenciais entram por secret manager.
+
+## Portao tecnico C01-RPC — bloqueante para qualquer piloto (03/12/2026)
+
+**Decisao do owner:** persistencia por fronteira server-only via Supabase Edge Function. O Worker segue autenticando o lojista e calculando a decisao pelo Core; a escrita nao fica chamavel diretamente pelo papel `authenticated`.
+
+- [ ] **C01-RPC.1 — Worker -> Edge Function.** Worker envia o resultado C01 somente depois de `authContext`, tenant e papel validados. A chamada interna usa um segredo aleatorio em binding secreto do Worker e secret da Edge Function; nunca em `vars`, bundle do browser, payload, logs ou repo. A Edge Function valida tambem o JWT do usuario via `auth.getUser`, deriva actor/tenant do token e rejeita divergencia com o contexto confiavel.
+- [ ] **C01-RPC.2 — Banco.** Nova RPC de escrita separada, aceita apenas `service_role`, recebe actor e tenant derivados pelo servidor, verifica membro ativo/papel/tenant e mantem as travas de candidate/idempotencia. Revogar `EXECUTE` da RPC antiga para `authenticated`; nao depender de chave de servico no navegador.
+- [ ] **C01-RPC.3 — Contrato do resultado.** Edge Function aceita somente a chamada interna do Worker. A autoridade do Worker/Core continua responsavel por C01 e fingerprints; a RPC nao deve ser acessivel por chamada PostgREST do lojista. Manter validacoes de enum, snapshot, campos permitidos, revision, lineage e conflito no banco como defesa em profundidade.
+- [ ] **C01-RPC.4 — Provas.** Fixture sintetica explicitamente identificada e filtrada: chamada direta da RPC antiga por `authenticated` negada; RPC nova negada a `authenticated`; request interno sem/segredo incorreto negado; ACCEPT e EDIT legitimos completam pelo Worker; fingerprint forjado pelo endpoint publico nao persiste; replay/conflito preserva contagens e snapshots. Fazer `ROLLBACK` nas provas SQL e confirmar ausencia de fixture/linhas residuais.
+
+**Execucao local de 04/12/2026: 10/10 PASS** (C01-RPC.1 a .4 exercidos em `calc-mvp-local`, Worker no workerd via wrangler, Edge no edge-runtime, fixture C sintetica; prova `ferramentas/external-calc-c01-review/v0/prova_c01_rpc_gate_e2e_local_v0.py`). Portao ainda NAO fechado: falta a auditoria independente pedida abaixo.
+
+**Portao C01-RPC:** review persistido so por cadeia autenticada Worker -> Edge Function -> RPC server-only; chamadas diretas do cliente nao conseguem escrever; provas negativa e positiva passam em fixture isolada; nova auditoria independente aprova exatamente o manifesto. Criacao da migration e do codigo candidatos e local; aplicacao local, configuracao de secrets, propagacao e deploy sao etapas separadas e nao autorizadas por este plano.
+
+---
+
+# Bloco 8 — Publicacao de preco e consulta pelo bot de vendas (adicionado em 04/12/2026)
+
+**Status:** contrato escrito, nada implementado. Contrato: `docs/external-calc/EXTERNAL_CALC_BOT_PRICE_QUERY_CONTRACT_V0.md`. Consumidor: bot de WhatsApp da Pitsquad (`apps/whatsapp-agent`, outro repo).
+
+**Depende de:** portao C01-RPC fechado com prova positiva Worker -> Edge -> RPC; runtime Wrangler/Cloudflare e gateway Supabase reais; autorizacao de propagacao do owner. **Nao depende do Bloco 7:** a publicacao funciona com lista colada a mao, por isso 8.1/8.2 devem vir antes do Bloco 7 (o dono ve o bot dar preco sem esperar o intake por WhatsApp).
+
+**Decisoes do owner (04/12/2026):** o preco de venda nasce das listas de fornecedor via External Calc; o bot so informa preco aprovado por pessoa e dentro da validade, senao passa para o vendedor.
+
+**Lacuna medida em 04/12/2026:** a revisao humana aprova o CUSTO (oferta C01), nao o preco de venda (C02, calculado na hora); e `freshness_status = 'CURRENT'` e linhagem, nao validade por relogio. Nenhuma tabela `extcalc_*` tem `valido_ate`. O bloco cria o ato que falta.
+
+- [ ] **8.0 Decisoes do owner.** FECHADAS em 04/12/2026: **D-A preco final** (item exato publicado, nunca "a partir de"); **D-C parcelamento = taxas que a calculadora ja aplica** (perfil `extcalc_store_rate_profiles` via C02; sem parcela minima nem desconto Pix no V0, porque nao existem no perfil). **D-B validade = 4 dias** da publicacao (decidido 04/12/2026, contra a recomendacao de fim do dia). ABERTAS: D-D seminovo fora do V0 (recomendado); D-E quem publica (recomendado: so `dono`). Pre-requisito do piloto: perfil de taxa real da Pitstop no ambiente real (hoje so sintetico local). Ver secao 9 do contrato.
+- [ ] **8.1 Publicacao (schema + RPC server-only).** Registro imutavel por item com numeros C02 congelados, `oferta_ref`, `calculo_ref`, `valido_ate`, `publicado_por`, `estado`; RLS por tenant; escrita so pela cadeia Worker -> Edge -> RPC do portao C01-RPC. Invalida sozinha por relogio, oferta nao CURRENT, perfil de taxa novo ou revogacao.
+- [ ] **8.2 Tela "Publicar para o bot"** (o palpavel): itens publicados, tempo ate vencer, revogar. Varios fornecedores para o mesmo item: a pessoa escolhe a oferta, nunca o menor custo automatico.
+- [ ] **8.3 Endpoint `POST /api/external-calc/v0/bot/price-quote`.** HMAC com segredo proprio (diferente do intake), timestamp anti-replay, credencial presa a um tenant, somente leitura, resolucao deterministica do item (`AMBIGUO` em empate), log de consulta append-only sem dado de cliente.
+- [ ] **8.4 Ferramenta do bot** (lado Pitsquad): repete os `texto` recebidos, nunca calcula; qualquer status que nao seja `PRECO_PUBLICADO`, erro ou queda passa para o vendedor.
+- [ ] **8.5 Provas P1-P9** da secao 8 do contrato, em fixture sintetica.
+
+**Portao do Bloco 8:** com `BOT_SO_PARA` = so o operador, tres consultas reais (publicado, vencido, sem publicacao) dao preco congelado byte a byte, passagem para o vendedor e passagem para o vendedor; mudar margem depois de publicar nunca muda o numero dito; tenant cruzado nao le nada. Abrir para cliente real exige tambem a decisao do lado bot entre API oficial e intermediario (o preco publicado entra no contexto do modelo).
 
 ---
 

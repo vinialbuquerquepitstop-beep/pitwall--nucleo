@@ -12,6 +12,7 @@ const USER = '11111111-1111-4111-8111-111111111111';
 const SUPABASE_URL = 'https://example.supabase.co';
 const ANON_KEY = 'anon-fixture';
 const TOKEN = 'user-token-fixture';
+const INTERNAL_REVIEW_SECRET = 'internal-review-fixture';
 const FIXED_TIME = '2026-09-19T23:45:00.000Z';
 
 let ok = 0;
@@ -116,10 +117,15 @@ function makeBackend(options = {}) {
       }]);
     }
 
-    if (url === SUPABASE_URL + '/rest/v1/rpc/extcalc_persist_review_result_v0') {
+    if (url.startsWith(SUPABASE_URL + '/rest/v1/extcalc_human_review?')) {
+      return jsonResponse([]);
+    }
+
+    if (url === SUPABASE_URL + '/functions/v1/extcalc-persist-review-result') {
       state.persistReviewCalls += 1;
       assert.strictEqual(init.headers.authorization, `Bearer ${TOKEN}`);
       assert.strictEqual(init.headers.apikey, ANON_KEY);
+      assert.strictEqual(init.headers['x-extcalc-internal-secret'], INTERNAL_REVIEW_SECRET);
       state.persistedBody = JSON.parse(init.body);
       return jsonResponse({
         ok: true,
@@ -140,7 +146,8 @@ function makeRuntime(backend) {
   return createExternalCalcWorkerRuntime({
     env: {
       SUPABASE_URL,
-      SUPABASE_ANON_KEY: ANON_KEY
+      SUPABASE_ANON_KEY: ANON_KEY,
+      EXTCALC_REVIEW_PERSIST_SECRET: INTERNAL_REVIEW_SECRET
     },
     fetchImpl: backend.fetchImpl,
     clock: () => FIXED_TIME
@@ -174,7 +181,7 @@ async function bodyOf(response) {
     }));
     const body = await bodyOf(response);
 
-    assert.strictEqual(response.status, 200);
+    assert.strictEqual(response.status, 200, JSON.stringify(body));
     assert.strictEqual(body.domain_outcome, 'VALID');
     assert.strictEqual(body.offer_revision, 1);
     assert.strictEqual(body.c01.review.decision, 'ACCEPT');
@@ -268,8 +275,10 @@ async function bodyOf(response) {
           candidate_snapshot: candidate()
         }]);
       }
-      if (url === SUPABASE_URL + '/rest/v1/rpc/extcalc_persist_review_result_v0') {
+      if (url.startsWith(SUPABASE_URL + '/rest/v1/extcalc_human_review?')) return jsonResponse([]);
+      if (url === SUPABASE_URL + '/functions/v1/extcalc-persist-review-result') {
         backend.state.persistReviewCalls += 1;
+        assert.strictEqual(init.headers['x-extcalc-internal-secret'], INTERNAL_REVIEW_SECRET);
         backend.state.persistedBody = JSON.parse(init.body);
         return jsonResponse({
           ok: true,

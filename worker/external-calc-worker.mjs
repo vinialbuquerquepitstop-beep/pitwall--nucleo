@@ -3,6 +3,7 @@ import runtimeModule from '../ferramentas/external-calc-runtime/v0/runtime.js';
 import trackedModelModule from '../ferramentas/external-calc-tracked-model/v0/tracked-model-api.js';
 import listIntakeModule from '../ferramentas/external-calc-list-intake/v0/list-intake-api.js';
 import batchListIntakeModule from '../ferramentas/external-calc-batch-intake/v0/batch-list-intake-api.js';
+import messageIntakeModule from '../ferramentas/external-calc-message-intake/v0/message-intake-api.js';
 import { handleWhatsAppWebhook } from '../pitsquad/whatsapp-worker.mjs';
 import probeModule from './upgrade-hyperdrive-probe.cjs';
 // pg is CommonJS; the explicit static import is bundled by Wrangler at build time.
@@ -12,6 +13,7 @@ const { createExternalCalcWorkerRuntime } = runtimeModule;
 const { createTrackedModelApiV0 } = trackedModelModule;
 const { createListIntakeApiV0 } = listIntakeModule;
 const { createBatchListIntakeApiV0 } = batchListIntakeModule;
+const { createMessageIntakeApiV0 } = messageIntakeModule;
 const { createPrivateHyperdriveProbe, PROBE_PATH } = probeModule;
 
 const json = (body, status = 200) => new Response(JSON.stringify(body), {
@@ -322,6 +324,10 @@ export default {
       // may not expose named Client under Workers.
       return createPrivateHyperdriveProbe({ env, Client: pgModule?.Client })(request);
     }
+
+    // Listas encaminhadas pelo WhatsApp: chamada de maquina (HMAC), sem JWT de usuario.
+    const messageIntakeApi = createMessageIntakeApiV0({ env });
+    if (messageIntakeApi.matches(url.pathname)) return messageIntakeApi.handle(request);
 
     const batchListIntakeApi = createBatchListIntakeApiV0({ env });
     if (batchListIntakeApi.matches(url.pathname)) return batchListIntakeApi.handle(request);

@@ -70,9 +70,14 @@ const COLOR_TEXT_ALIASES=[
  ['TEAL','Teal'],['NATURAL','Natural'],['SILVER','Prata'],['PRATA','Prata'],['BRANCO','Branco'],['WHITE','Branco'],
  ['PRETO','Preto'],['BLACK','Preto'],['AZUL','Azul'],['BLUE','Azul'],['ROXO','Roxo'],['PURPLE','Roxo'],
  ['LILÁS','Lilás'],['LILAS','Lilás'],['VERMELHO','Vermelho'],['RED','Vermelho'],['VERDE','Verde'],
- ['GREEN','Verde'],['ROSA','Rosa'],['PINK','Rosa'],['AMARELO','Gold'],['YELLOW','Gold'],
+ ['GREEN','Verde'],['ROSA','Rosa'],['PINK','Rosa'],['AMARELO','Amarelo'],['YELLOW','Amarelo'],
  ['DOURADO','Gold'],['GOLD','Gold'],['DESERTO','Desert'],['DESERT','Desert'],['BLUSH','Blush'],
- ['CINZA','Cinza'],['SPACE','Cinza espacial']
+ ['CINZA','Cinza'],['SPACE','Cinza espacial'],
+ // Dono, 04/12/2026: "laranja e lavanda sao apenas formas de falar orange ou roxo/lilas".
+ ['COSMIC ORANGE','Laranja'],['LARANJA','Laranja'],['ORANGE','Laranja'],
+ ['LAVANDA','Lilás'],['LAVENDER','Lilás'],['DEEP BLUE','Azul'],
+ // Cores do iPhone 18 Pro vistas nas listas reais (04/12/2026): Glacier/Glacial e Bordo/Bordô.
+ ['GLACIER','Glacial'],['GLACIAL','Glacial'],['BORDO','Bordô'],['BURGUNDY','Bordô']
 ];
 
 const COLOR_EMOJI_ALIASES=[
@@ -464,6 +469,224 @@ async function rpc(env,token,name,payload){
  if(!r.ok){const e=new Error(data?.message||data?.error||name+' failed');e.code=data?.message||data?.code||'LIST_INTAKE_PERSIST_FAILED';e.status=r.status;throw e;}
  return data;
 }
+// Regras de leiaute de lista, sobre os candidatos ja montados (04/12/2026, primeira lista real):
+// 1. Linha "7.700,00 / 7.999,99 / 8.299,99" abaixo de "Laranja / Azul / Prata": cada cor recebe o
+//    preco da mesma posicao. Antes, todas ficavam com o primeiro preco, sem aviso.
+// 2. Quantidade de precos diferente da de cores: duvida `multi_price_unpaired`.
+// 3. iPhone 17+ e Mac (regra do dono): Laranja < Azul < Prata. Pareamento que contraria a ordem
+//    continua posicional (a lista manda), mas vira duvida `price_color_order_conflict`.
+// 4. Condicao escrita no titulo de OUTRO modelo ("iPhone 16 128gb CPO") nao vale para os seguintes:
+//    volta para a condicao do cabecalho da lista ("LISTA LACRADOS"), ou fica vazia.
+const COLOR_PRICE_RANK={laranja:0,azul:1,prata:2};
+function multiPriceTokens(raw){
+ const line=String(raw??'').normalize('NFKC').replace(/R\s*\$/giu,' ');
+ if(!line.includes('/'))return null;
+ const parts=line.split('/');
+ const out=[];
+ for(const part of parts){
+   const hits=[...part.matchAll(/(\d{1,3}(?:\.\d{3})+|\d+)(?:,(\d{2}))?/gu)];
+   if(hits.length!==1)return null;
+   const [,inteiro,centavos]=hits[0];
+   out.push(Number(inteiro.replace(/\./g,''))*100+Number(centavos||0));
+ }
+ return out.length>1&&out.every(v=>Number.isSafeInteger(v)&&v>0)?out:null;
+}
+function rankedColorModel(label){
+ return /\biphone\s*(?:1[7-9]|[2-9]\d)/iu.test(String(label??''))||/\bmac/iu.test(String(label??''));
+}
+function yellowIsGold(label){
+ const text=String(label??'');
+ const n=text.match(/\biphone\s*(\d{1,2})(?!\d)/iu);
+ if(n)return Number(n[1])>=16;
+ return /\biphone\s*(?:air|duo)\b/iu.test(text);
+}
+function seminovoDetails(lines){
+ const text=lines.join('\n');
+ const out={};
+ const bat=text.match(/(?:🔋|\bbat(?:eria)?\b|\bseminov[oa]\b)[^\d\n]{0,12}(\d{2,3})\s*%(?:\s*(?:a|ha|à|-|ate|até)\s*(\d{2,3})\s*%)?/iu);
+ if(bat){
+   const a=Number(bat[1]),b=Number(bat[2]??bat[1]);
+   if(a>0&&a<=100&&b>0&&b<=100){out.bateria_min_pct=Math.min(a,b);out.bateria_max_pct=Math.max(a,b);}
+ }
+ const grade=text.match(/\bgrade\s*([A-C]\+?(?:\s*\/\s*[A-C]\+?)?)/iu);
+ if(grade)out.grade=grade[1].replace(/\s+/gu,'').toUpperCase();
+ if(/🇺🇸|\bamerican[oa]s?\b|\busa\b/iu.test(text))out.origem='Americano';
+ else if(/🇧🇷|\bnaciona(?:l|is)\b/iu.test(text))out.origem='Nacional';
+ if(/\b(?:sem|s\/)\s*caixa\b/iu.test(text))out.caixa=false;
+ else if(/\b(?:com|c\/)\s*caixa\b/iu.test(text))out.caixa=true;
+ const gar=text.match(/\bgarantia\D{0,6}(\d{1,3})\s*(dias?|m[eê]s(?:es)?|anos?)\b/iu);
+ if(gar)out.garantia=`${gar[1]} ${gar[2].toLowerCase()}`;
+ const ciclos=text.match(/\b(\d{1,4})\s*ciclos?\b/iu);
+ if(ciclos)out.ciclos=Number(ciclos[1]);
+ const obs=lines.filter(line=>/\b(?:defeito|trocad[oa]|marcas?|riscos?|detalhes?|manchas?|pe[cç]a|desconhecid[oa]|face\s*id|trincad[oa]|quebrad[oa]|mensagem)\b/iu.test(line))
+   .map(line=>line.replace(/\s+/gu,' ').trim()).filter(Boolean);
+ if(obs.length)out.observacao=obs.join(' | ').slice(0,200);
+ return Object.keys(out).length?out:null;
+}
+function setCandidatePrice(candidate,amountMinor){
+ candidate.interpreted_offer.price={...candidate.interpreted_offer.price,amount_minor:amountMinor};
+ const tr=(candidate.trace||[]).find(item=>item?.field==='price');
+ if(tr){tr.chosen=amountMinor/100;tr.rules=[...(tr.rules||[]),'list_intake:multi_price_positional'];}
+}
+function applySupplierListLayoutRules(queue,canonical){
+ const rawByLine=new Map((canonical?.blocks||[])
+   .map(block=>[block?.provenance?.row,String(block?.text??'')])
+   .filter(([line])=>Number.isSafeInteger(line)));
+ const candidates=queue.candidates||[];
+ const touched=new Set();
+
+ // 4. condicao vazada
+ const modelLines=new Set(candidates.flatMap(c=>c.review_evidence?.field_sources?.model||[]));
+ const firstModelLine=Math.min(...modelLines);
+ const header=candidates.find(c=>(c.review_evidence?.field_sources?.condition||[]).some(line=>line<firstModelLine));
+ for(const c of candidates){
+   const fs=c.review_evidence?.field_sources;
+   const condLine=(fs?.condition||[])[0];
+   const ownModel=(fs?.model||[])[0];
+   if(!Number.isSafeInteger(condLine)||condLine===ownModel||!modelLines.has(condLine))continue;
+   const fallback=header?{value:header.interpreted_offer.condition,line:header.review_evidence.field_sources.condition[0]}:null;
+   c.interpreted_offer.condition=fallback?fallback.value:null;
+   fs.condition=fallback?[fallback.line]:[];
+   c.review_evidence.source_lines=(c.review_evidence.source_lines||[]).filter(item=>item?.line_number!==condLine);
+   if(fallback&&!c.review_evidence.source_lines.some(item=>item?.line_number===fallback.line)){
+     c.review_evidence.source_lines.push({line_number:fallback.line,raw:rawByLine.get(fallback.line)??''});
+     c.review_evidence.source_lines.sort((a,b)=>a.line_number-b.line_number);
+   }
+   const tr=(c.trace||[]).find(item=>item?.field==='condition');
+   if(tr){tr.chosen=c.interpreted_offer.condition;tr.sources=fs.condition;tr.derived_from=fs.condition;tr.rules=[...(tr.rules||[]),'list_intake:condition_not_inherited_from_other_model'];}
+   touched.add(c);
+ }
+
+ // 1-3. varios precos na mesma linha
+ const byPriceLine=new Map();
+ for(const c of candidates){
+   const lines=c.review_evidence?.field_sources?.price||[];
+   if(lines.length!==1)continue;
+   if(!byPriceLine.has(lines[0]))byPriceLine.set(lines[0],[]);
+   byPriceLine.get(lines[0]).push(c);
+ }
+ for(const [line,group] of byPriceLine){
+   const prices=multiPriceTokens(rawByLine.get(line));
+   if(!prices)continue;
+   const colorLines=[...new Set(group.flatMap(c=>c.review_evidence?.field_sources?.color||[]))];
+   if(prices.length!==group.length){
+     addAuditAmbiguity(queue,{
+       ambiguity_id:`intake-multi-price-unpaired-line-${line}`,
+       cause:'multi_price_unpaired',
+       field:'price',
+       raw:rawByLine.get(line),
+       sources:[line,...colorLines],
+       candidates:group.map(c=>c.offer_id),
+       context:{prices_found:prices.length,offers_found:group.length}
+     });
+     continue;
+   }
+   group.forEach((c,i)=>{
+     if(c.interpreted_offer.price?.amount_minor!==prices[i]){setCandidatePrice(c,prices[i]);touched.add(c);}
+   });
+   const ranked=group.filter(c=>rankedColorModel(c.interpreted_offer.model?.label)&&colorKey(c.interpreted_offer.color) in COLOR_PRICE_RANK);
+   const conflict=ranked.some(a=>ranked.some(b=>COLOR_PRICE_RANK[colorKey(a.interpreted_offer.color)]<COLOR_PRICE_RANK[colorKey(b.interpreted_offer.color)]
+     &&a.interpreted_offer.price.amount_minor>b.interpreted_offer.price.amount_minor));
+   if(conflict){
+     addAuditAmbiguity(queue,{
+       ambiguity_id:`intake-price-color-order-line-${line}`,
+       cause:'price_color_order_conflict',
+       field:'price',
+       raw:rawByLine.get(line),
+       sources:[line,...colorLines],
+       candidates:group.map(c=>c.offer_id),
+       context:{expected_order:'Laranja < Azul < Prata',paired:group.map(c=>[c.interpreted_offer.color,c.interpreted_offer.price.amount_minor])}
+     });
+   }
+ }
+ // 5. Anatel nunca se perde (dono, 04/12/2026). Convencao do dominio iPhone ("Blue Anatel" ->
+ //    "Azul Anatel"): Anatel faz parte da cor, entao a oferta Anatel tem identidade propria.
+ //    Vale a marca na linha da cor (no mesmo trecho entre barras) ou no titulo do modelo.
+ const ANATEL=/\banatel\b/iu;
+ for(const c of candidates){
+   const color=c.interpreted_offer.color;
+   const fs=c.review_evidence?.field_sources||{};
+   if(ANATEL.test(String(color??'')))continue;
+   const modelRaw=(fs.model||[]).map(line=>rawByLine.get(line)).join(' ');
+   let marked=ANATEL.test(modelRaw);
+   if(!marked&&color){
+     for(const line of fs.color||[]){
+       const raw=String(rawByLine.get(line)??'');
+       const parts=/[\/|]/u.test(raw)?raw.split(/[\/|]/u):[raw];
+       if(parts.some(part=>ANATEL.test(part)&&extractColorTokens(part).some(t=>colorKey(t.color)===colorKey(color)))){marked=true;break;}
+     }
+   }
+   if(!marked)continue;
+   c.interpreted_offer.color=color?color+' Anatel':'Anatel';
+   const tr=(c.trace||[]).find(item=>item?.field==='color');
+   if(tr){tr.chosen=c.interpreted_offer.color;tr.rules=[...(tr.rules||[]),'list_intake:anatel_preserved'];}
+   touched.add(c);
+ }
+ // 7. Amarelo (dono, 04/12/2026): no iPhone 15 para baixo e cor propria (iPhone 14/15 Amarelo);
+ //    do 16 para cima a palavra "amarelo" e o Gold. Fora do iPhone fica Amarelo (iMac, iPad).
+ //    O emoji sozinho segue Gold como antes: nao diz se e amarelo ou dourado.
+ for(const c of candidates){
+   const color=String(c.interpreted_offer.color??'');
+   if(!/^Amarelo\b/u.test(color)||!yellowIsGold(c.interpreted_offer.model?.label))continue;
+   c.interpreted_offer.color=color.replace(/^Amarelo/u,'Gold');
+   const tr=(c.trace||[]).find(item=>item?.field==='color');
+   if(tr){tr.chosen=c.interpreted_offer.color;tr.rules=[...(tr.rules||[]),'list_intake:yellow_is_gold_from_iphone_16'];}
+   touched.add(c);
+ }
+ // 8. Seminovo (dono, 04/12/2026): "ganha os campos que estiverem disponiveis". Vai em
+ //    model.attributes.seminovo, a unica gaveta aberta do contrato C01 (a RPC de revisao aceita
+ //    qualquer objeto ali), entao nao reabre a RPC auditada. So entra o campo que a lista traz.
+ //    Escopo: o bloco do proprio modelo (da linha do modelo ate o proximo modelo), sem as linhas
+ //    de cor das OUTRAS ofertas do bloco ("Preto C/Caixa" nao vale para o Branco).
+ //    Nao inventa condicao: oferta sem condicao tambem recebe os campos, e o revisor decide.
+ const sortedModelLines=[...modelLines].filter(Number.isSafeInteger).sort((a,b)=>a-b);
+ const maxLine=Math.max(0,...rawByLine.keys());
+ for(const c of candidates){
+   if(/^(?:lacrado|novo|cpo)/iu.test(String(c.interpreted_offer.condition??'')))continue;
+   const fs=c.review_evidence?.field_sources||{};
+   const own=(fs.model||[])[0];
+   if(!Number.isSafeInteger(own))continue;
+   const next=sortedModelLines.find(line=>line>own)??maxLine+1;
+   const ownColor=new Set(fs.color||[]);
+   const otherColor=new Set(candidates.filter(o=>o!==c&&(o.review_evidence?.field_sources?.model||[])[0]===own)
+     .flatMap(o=>o.review_evidence?.field_sources?.color||[]).filter(line=>!ownColor.has(line)));
+   const lines=[];
+   for(let line=own;line<next;line+=1)if(rawByLine.has(line)&&!otherColor.has(line))lines.push(String(rawByLine.get(line)));
+   const details=seminovoDetails(lines);
+   if(!details)continue;
+   const model=c.interpreted_offer.model||{};
+   c.interpreted_offer.model={...model,attributes:{...(model.attributes||{}),seminovo:details}};
+   touched.add(c);
+ }
+ for(const c of touched){
+   c.offer_identity_fingerprint=offerIdentityFingerprint(c.interpreted_offer);
+   c.offer_value_fingerprint=offerValueFingerprint(c.interpreted_offer);
+ }
+ // 6. Rede de seguranca: oferta SEM COR (palavra de cor desconhecida) repetida com precos diferentes
+ //    na mesma lista: a cor se perdeu e as ofertas ficaram iguais. Nunca calado. Restrita a cor vazia
+ //    de proposito: com cor presente, repeticao pode ser outra variacao (bateria etc.), padrao a mapear.
+ const byIdentity=new Map();
+ for(const c of candidates){
+   if(c.interpreted_offer.color)continue;
+   const k=c.offer_identity_fingerprint;
+   if(!byIdentity.has(k))byIdentity.set(k,[]);
+   byIdentity.get(k).push(c);
+ }
+ for(const group of byIdentity.values()){
+   const prices=new Set(group.map(c=>c.interpreted_offer.price?.amount_minor));
+   if(group.length<2||prices.size<2)continue;
+   const lines=[...new Set(group.flatMap(c=>[...(c.review_evidence?.field_sources?.price||[]),...(c.review_evidence?.field_sources?.color||[])]))].sort((a,b)=>a-b);
+   addAuditAmbiguity(queue,{
+     ambiguity_id:`intake-duplicate-identity-${group[0].offer_id}`,
+     cause:'duplicate_identity_different_price',
+     field:'price',
+     raw:lines.map(line=>rawByLine.get(line)).join(' | '),
+     sources:lines,
+     candidates:group.map(c=>c.offer_id),
+     context:{prices:[...prices]}
+   });
+ }
+}
 function addAuditAmbiguity(queue,ambiguity){
  const key=JSON.stringify([ambiguity.cause,ambiguity.sources]);
  const exists=(queue.unresolved_ambiguities||[]).some(item=>JSON.stringify([item.cause,item.sources])===key);
@@ -550,7 +773,10 @@ function buildQueue(body){
  const source_id='source_'+identityHash.slice(0,24);
  const bundle=refineInterpreterDiagnostics(expandColorVariants(finalizeBundleIdentity(interpretResolved({document:raw,schema,knowledge:null}))));
  const queue=mapBundleToC01ReviewQueue(bundle,{analysis_id,source_id,currency:'BRL'});
- if(type==='txt')recordUnrepresentedIntakeUncertainties(queue,canonical);
+ if(type==='txt'){
+   applySupplierListLayoutRules(queue,canonical);
+   recordUnrepresentedIntakeUncertainties(queue,canonical);
+ }
  if(body.supplier_id){
    for(const candidate of queue.candidates){
      candidate.interpreted_offer.supplier_id=body.supplier_id;
