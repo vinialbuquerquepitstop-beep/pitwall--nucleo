@@ -208,7 +208,15 @@
         },
         {
           "kind": "regex",
-          "pattern": "^\\s*[⚪⚫🟣🩵🔵🟢🔴🟡🩷🩶][^\\n]{0,32}?[.\\s]+([2-9][0-9]{3,4})\\s*$",
+          "pattern": "^\\s*(?:⚪|⚫|🟣|🩵|🔵|🟢|🔴|🟡|🩷|🩶|🟠|🟤|💛|🌹|🔘)\\uFE0F?[^\\d\\n]{0,32}?[\\s.:=\\-–—]+(?:R\\$\\s*)?([1-9][0-9]{0,2}(?:\\.[0-9]{3})+(?:,[0-9]{1,2})?|[1-9][0-9]{3,5}(?:,[0-9]{1,2})?)\\s*\\*?\\s*$",
+          "flags": "i",
+          "group": 1,
+          "transform": "number",
+          "score": 0.9
+        },
+        {
+          "kind": "regex",
+          "pattern": "^\\s*\\*?\\s*(?:cinza[\\s-]?espacial|cosmic[\\s-]?orange|space[\\s-]?gray|meia[\\s-]?noite|meia[\\s-]?noite|rose[\\s-]?gold|deep[\\s-]?blue|spacegray|starlight|burgundy|rosegold|lavender|midnight|graphite|vermelho|deserto|laranja|natural|glacial|amarelo|lavanda|glacier|dourado|grafite|desert|orange|purple|silver|yellow|branco|lilás|green|cinza|verde|prata|lilas|black|preto|blush|bordo|space|white|azul|rosa|gold|teal|blue|pink|roxo|red)(?![a-zà-ÿ])[^\\d\\n]{0,24}?[\\s.:=\\-–—]+(?:R\\$\\s*)?([1-9][0-9]{0,2}(?:\\.[0-9]{3})+(?:,[0-9]{1,2})?|[1-9][0-9]{3,5}(?:,[0-9]{1,2})?)\\s*\\*?\\s*$",
           "flags": "i",
           "group": 1,
           "transform": "number",

@@ -65,6 +65,21 @@ const onCellAssessment=partitionCandidates(onCellScoped.queue);
 // nao tem fornecedor vinculado; moeda nao e motivo.
 assert.strictEqual(onCellAssessment.review.length,8);
 assert.ok(onCellAssessment.review.every(x=>!x.assessment.reasons.some(r=>r.startsWith('CURRENCY_'))),'preço sem símbolo é real');
+// Dono, 05/12/2026: "cada cor tem um preco, e normal; precisa entender qual o preco de cada cor".
+// Linha por cor, com ou sem bolinha, com ou sem ponto de milhar/centavos, com ou sem R$.
+for(const [nome,linhas,esperado] of [
+  ['bolinha + milhar',['iPhone 17 Pro Max 256GB','🟠 Laranja 7.700','🔵 Azul 7.999,99','⚪ Prata 8.299,99'],[['Laranja',770000],['Azul',799999],['Prata',829999]]],
+  ['cor escrita',['iPhone 16 128GB','Preto 4.250','Rosa 4.350','Branco 4300'],[['Preto',425000],['Rosa',435000],['Branco',430000]]],
+  ['dois-pontos e traco',['iPhone 16 128GB','Preto: 4.250','Rosa - R$ 4.350'],[['Preto',425000],['Rosa',435000]]],
+]){
+  const q=buildQueue({filename:'cores.txt',mime_type:'text/plain',content:linhas.join('\n')}).queue;
+  assert.deepStrictEqual(q.candidates.map(c=>[c.interpreted_offer.color,c.interpreted_offer.price.amount_minor]),esperado,nome);
+}
+// Linha que nao comeca por cor nao vira preco (ano, garantia, telefone, bateria, horario).
+{
+  const q=buildQueue({filename:'ruido.txt',mime_type:'text/plain',content:['iPhone 16 128GB','Preto R$ 4.250','Lançamento 2025','Garantia 365 dias','Contato 21 99999-0000','Bateria 100%','Atualizado 05/12 14:30'].join('\n')}).queue;
+  assert.deepStrictEqual(q.candidates.map(c=>c.interpreted_offer.price.amount_minor),[425000],'ruido nao vira preco');
+}
 // Moeda estrangeira explicita continua indo para conferencia.
 for(const [linha,esperado] of [['💵 $ 4.321,00',true],['💵 US$ 900',true],['💵 R$ 4.321,00',false],['💵 4.321,00',false]]){
   const q=buildQueue({filename:'moeda.txt',mime_type:'text/plain',content:['iPhone 16 256GB','🎨 Preto',linha].join('\n')}).queue;
