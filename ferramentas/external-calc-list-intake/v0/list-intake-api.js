@@ -82,7 +82,10 @@ const COLOR_TEXT_ALIASES=[
 
 const COLOR_EMOJI_ALIASES=[
  ['🩵','Teal'],['⚫','Preto'],['⚪','Branco'],['🔵','Azul'],['🟣','Roxo'],['🟡','Gold'],['🟢','Verde'],
- ['🔴','Vermelho'],['🩷','Rosa'],['💛','Gold'],['🌹','Rosa'],['🔘','Natural'],['🩶','Cinza']
+ ['🔴','Vermelho'],['🩷','Rosa'],['💛','Gold'],['🌹','Rosa'],['🔘','Natural'],['🩶','Cinza'],
+ // Coracoes como cor (lista CKB, 05/12/2026: "📲 14 128GB - 1.999🖤❤️🤍💜🩵").
+ ['🖤','Preto'],['🤍','Branco'],['❤','Vermelho'],['💙','Azul'],['💜','Roxo'],['💚','Verde'],
+ ['🧡','Laranja'],['🟠','Laranja']
 ];
 
 function normalizeColorSearch(value){

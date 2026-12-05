@@ -99,6 +99,17 @@ for(const [linha,id,gb] of [
   assert.deepStrictEqual([c.interpreted_offer.model.id,c.interpreted_offer.capacity_gb],[id,gb],linha);
   assert.ok(c.trace.find(t=>t.field==='model').rules.includes('list_intake:canonical_model'),'pelo catalogo: '+linha);
 }
+// Lista real CKB (05/12/2026): modelo, capacidade, "- preco" e cores em coracao na MESMA linha.
+{
+  const fs=require('fs');
+  const q=buildQueue({filename:'ckb.txt',mime_type:'text/plain',content:fs.readFileSync(__dirname+'/fixtures/real_wpp_ckb_20261205.txt','utf8')}).queue;
+  assert.strictEqual(q.candidates.length,43,'uma oferta por cor');
+  const linha=(id)=>q.candidates.filter(c=>c.interpreted_offer.model.id===id).map(c=>[c.interpreted_offer.color,c.interpreted_offer.price.amount_minor]);
+  assert.deepStrictEqual(linha('iphone_14_128gb'),[['Preto',199900],['Vermelho',199900],['Branco',199900],['Roxo',199900],['Teal',199900]]);
+  assert.deepStrictEqual(linha('iphone_12_128gb'),[['Preto',149900]]);
+  assert.deepStrictEqual(linha('iphone_18_pro_max_256gb'),[['Roxo',929900]]);
+  assert.ok(partitionCandidates(q).review.every(x=>x.assessment.reasons.every(r=>r==='SUPPLIER_BINDING_NOT_TRUSTED')),'nada para conferir');
+}
 // Moeda estrangeira explicita continua indo para conferencia.
 for(const [linha,esperado] of [['💵 $ 4.321,00',true],['💵 US$ 900',true],['💵 R$ 4.321,00',false],['💵 4.321,00',false]]){
   const q=buildQueue({filename:'moeda.txt',mime_type:'text/plain',content:['iPhone 16 256GB','🎨 Preto',linha].join('\n')}).queue;
