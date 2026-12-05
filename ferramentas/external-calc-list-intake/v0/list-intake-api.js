@@ -208,7 +208,7 @@ function sanitizeModelLabel(value){
  label=label.replace(/[‼🔥]+/gu,' ');
  label=label.replace(/\*+/g,' ');
  label=label.replace(/\s+/g,' ').trim();
- if(/^(?:11|12|13|14|15|16|17)(?:\s|$)/i.test(label)&&!/^iphone\b/i.test(label)){
+ if((/^1[1-9](?![0-9])/i.test(label)||/^(?:SE|Air|Fold)\b/i.test(label))&&!/^iphone\b/i.test(label)){
    label='iPhone '+label;
  }
  return label;

@@ -88,7 +88,7 @@ check('formato bloco CPO herda modelo e condicao ate a linha de preco', () => {
 });
 
 check('modelo novo nao conhecido abstém em vez de criar registro', () => {
-  const result = run('apple-6', 'iPhone 18 256GB Preto Lacrado - 9.999');
+  const result = run('apple-6', 'iPhone 30 256GB Preto Lacrado - 9.999');
   assert.strictEqual(result.records.length, 0);
   assert.ok(result.ambiguities.some(a => a.field === 'model' && a.cause === 'entity_unresolved'));
   assert.ok(result.learning_proposals.some(p => p.payload?.field === 'model'));
@@ -545,16 +545,17 @@ check('cabecalho compacto PM resolve via conhecimento de dominio', () => {
 });
 
 
+// 05/12/2026: o 14 entrou no catalogo (dono: todos do 11 em diante); o nao suportado passa a ser o 30.
 check('modelo iPhone nao suportado quebra contexto anterior', () => {
   const result = run(
     'apple-context-boundary-unsupported-canonical',
-    'iPhone 17 256GB Lacrado\nPreto R$ 5.299\niPhone 14 128GB\nR$ 3.999'
+    'iPhone 17 256GB Lacrado\nPreto R$ 5.299\niPhone 30 128GB\nR$ 3.999'
   );
   assert.strictEqual(result.records.length, 1);
   assert.strictEqual(result.records[0].fields.model.id, 'iphone_17_256gb');
   assert.strictEqual(result.records[0].fields.price, 5299);
   const boundary = result.segments.find(segment =>
-    segment.raw.includes('iPhone 14 128GB')
+    segment.raw.includes('iPhone 30 128GB')
   );
   assert.ok(boundary.context_events.some(event => event.reason === 'domain_boundary'));
 });
@@ -562,12 +563,12 @@ check('modelo iPhone nao suportado quebra contexto anterior', () => {
 check('modelo abreviado nao suportado quebra contexto anterior', () => {
   const result = run(
     'apple-context-boundary-unsupported-bare',
-    '17 256GB Lacrado\nPreto R$ 5.299\n14 128GB\nR$ 3.999'
+    '17 256GB Lacrado\nPreto R$ 5.299\n30 128GB\nR$ 3.999'
   );
   assert.strictEqual(result.records.length, 1);
   assert.strictEqual(result.records[0].fields.model.id, 'iphone_17_256gb');
   assert.strictEqual(result.records[0].fields.price, 5299);
-  const boundary = result.segments.find(segment => segment.raw.trim() === '14 128GB');
+  const boundary = result.segments.find(segment => segment.raw.trim() === '30 128GB');
   assert.ok(boundary.context_events.some(event => event.reason === 'domain_boundary'));
 });
 

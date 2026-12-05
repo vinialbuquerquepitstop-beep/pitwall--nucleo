@@ -86,6 +86,19 @@ for(const [nome,linhas,esperado] of [
   assert.deepStrictEqual(q.candidates.map(c=>[c.interpreted_offer.model.label,c.interpreted_offer.model.id]),[
     ['iPhone 16e','iphone_16e_128gb'],['iPhone 16e','iphone_16e_256gb'],['iPhone 16','iphone_16_128gb'],['iPhone 17 Pro Max','iphone_17_pro_max_1tb']]);
 }
+// Catalogo do 11 em diante (dono, 05/12/2026: "inclua tudo"), com os jeitos de escrever das listas.
+for(const [linha,id,gb] of [
+  ['iPhone 11 64GB','iphone_11_64gb',64],['SE 2 64GB','iphone_se_2020_64gb',64],['12 mini 128gb','iphone_12_mini_128gb',128],
+  ['iPhone 13 Pro Max 1TB','iphone_13_pro_max_1tb',1024],['14 Plus 256','iphone_14_plus_256gb',256],['16PM 512','iphone_16_pro_max_512gb',512],
+  ['16P 256','iphone_16_pro_256gb',256],['16 promax 256gb','iphone_16_pro_max_256gb',256],['iPhone Air 1TB','iphone_17_air_1tb',1024],
+  ['17 Pro Max 2TB','iphone_17_pro_max_2tb',2048],['17e 512','iphone_17e_512gb',512],['18 Pro Max 1 TB','iphone_18_pro_max_1tb',1024],
+  ['18e 256','iphone_18e_256gb',256],['iPhone 18 256GB','iphone_18_256gb',256],['iPhone Air 2 512GB','iphone_18_air_512gb',512],['Fold 512','iphone_fold_512gb',512],
+]){
+  const c=buildQueue({filename:'cat.txt',mime_type:'text/plain',content:[linha,'🎨 Preto','💵 R$ 5.000'].join('\n')}).queue.candidates[0];
+  assert.ok(c,'linha sem oferta: '+linha);
+  assert.deepStrictEqual([c.interpreted_offer.model.id,c.interpreted_offer.capacity_gb],[id,gb],linha);
+  assert.ok(c.trace.find(t=>t.field==='model').rules.includes('list_intake:canonical_model'),'pelo catalogo: '+linha);
+}
 // Moeda estrangeira explicita continua indo para conferencia.
 for(const [linha,esperado] of [['💵 $ 4.321,00',true],['💵 US$ 900',true],['💵 R$ 4.321,00',false],['💵 4.321,00',false]]){
   const q=buildQueue({filename:'moeda.txt',mime_type:'text/plain',content:['iPhone 16 256GB','🎨 Preto',linha].join('\n')}).queue;
@@ -94,7 +107,10 @@ for(const [linha,esperado] of [['💵 $ 4.321,00',true],['💵 US$ 900',true],['
   assert.strictEqual(hasForeignCurrency(c),esperado,linha);
   assert.strictEqual(partitionCandidates(q).review.concat(partitionCandidates(q).auto).some(x=>(x.assessment?.reasons||[]).includes('CURRENCY_FOREIGN')),esperado,linha);
 }
-assert.strictEqual(onCellAssessment.review.filter(x=>x.assessment.reasons.includes('CAPACITY_EXPECTED_BUT_MISSING')).length,2);
+// 05/12/2026: "17 PRO MAX 256 - ANATEL" e "17PRO 256" agora resolvem no catalogo com capacidade 256.
+assert.strictEqual(onCellAssessment.review.filter(x=>x.assessment.reasons.includes('CAPACITY_EXPECTED_BUT_MISSING')).length,0);
+assert.deepStrictEqual(onCellScoped.queue.candidates.slice(0,3).map(c=>[c.interpreted_offer.model.id,c.interpreted_offer.capacity_gb]),
+ [['iphone_17_pro_max_256gb',256],['iphone_17_pro_max_256gb',256],['iphone_17_pro_256gb',256]]);
 // Não aceitar números fora de linhas coloridas (datas, contato, identificação comercial).
 const nonPriceContext=buildQueue({filename:'oncell-guard.txt',mime_type:'text/plain',content:[
  '📲 16 128gb',
@@ -110,7 +126,7 @@ const offers=parsed.queue.candidates.map(c=>c.interpreted_offer);
 assert.ok(offers.every(o=>o.model&&o.model.id&&o.model.label),'todo produto precisa de identidade');
 assert.ok(offers.every(o=>o.price&&o.price.amount_minor>0&&o.price.currency==='BRL'),'todo produto precisa de preco BRL');
 // Dono, 05/12/2026: fora do catalogo, mesmo formato do catalogo (nome so do modelo, codigo modelo+capacidade).
-assert.ok(offers.some(o=>o.model.id==='iphone_17_pro_256gb'&&o.model.label==='iPhone 17 pro'),'fallback no formato do catalogo');
+assert.ok(offers.some(o=>o.model.id==='iphone_17_pro_256gb'&&o.model.label==='iPhone 17 Pro'),'iPhone 17 Pro pelo catalogo, mesmo codigo do improviso');
 assert.ok(offers.every(o=>!/-/.test(o.model.id)),'nenhum codigo de modelo no formato antigo com traco');
 const labels=offers.map(o=>String(o.model.label||'').toLocaleLowerCase('pt-BR'));
 const countLabel=(needle)=>labels.filter(label=>label.includes(needle.toLocaleLowerCase('pt-BR'))).length;

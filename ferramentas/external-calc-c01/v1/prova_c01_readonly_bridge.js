@@ -222,7 +222,7 @@ assert.strictEqual(
   null
 );
 
-const unresolved = run('c01-unresolved', 'iPhone 18 256GB Preto Lacrado - 9.999');
+const unresolved = run('c01-unresolved', 'iPhone 30 256GB Preto Lacrado - 9.999');
 assert.strictEqual(unresolved.candidates.length, 0);
 assert.ok(unresolved.unresolved_ambiguities.some(item => item.field === 'model'));
 
