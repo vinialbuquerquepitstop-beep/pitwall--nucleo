@@ -39,10 +39,12 @@ check('chamada vai a /v1/messages do base URL com Bearer, versao e saida estrutu
   assert.ok(!('x-api-key' in seen.init.headers));
 });
 
-check('cerca de markdown do intermediario e removida; texto solto continua invalido', async () => {
+check('cerca de markdown e texto em volta do JSON sao removidos; texto sem objeto continua invalido', async () => {
   const fenced = '```json\n' + JSON.stringify(OK_OUTPUT) + '\n```';
   assert.deepStrictEqual(await provider(async () => reply(200, { stop_reason: 'end_turn', content: [{ type: 'text', text: fenced }] })).interpret({}), OK_OUTPUT);
-  await assert.rejects(provider(async () => reply(200, { stop_reason: 'end_turn', content: [{ type: 'text', text: 'Segue: ' + fenced }] })).interpret({}), e => e.code === 'PROVIDER_INVALID_RESPONSE');
+  // 05/12: a IA as vezes escreve antes do JSON. Cada oferta ainda passa pela trava do trecho e do preco.
+  assert.deepStrictEqual(await provider(async () => reply(200, { stop_reason: 'end_turn', content: [{ type: 'text', text: 'Segue: ' + fenced }] })).interpret({}), OK_OUTPUT);
+  await assert.rejects(provider(async () => reply(200, { stop_reason: 'end_turn', content: [{ type: 'text', text: 'Segue: {nao e json}' }] })).interpret({}), e => e.code === 'PROVIDER_INVALID_RESPONSE');
 });
 
 check('o schema tambem vai por escrito no system, porque o MWAPI ignora output_config', async () => {

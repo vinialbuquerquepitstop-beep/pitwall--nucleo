@@ -11,6 +11,10 @@
 //    existir na lista e o preco tem que estar escrito nele. Modelo fora do catalogo vai para a
 //    Revisao. Cor sai do trecho pelo mesmo dicionario das regras (a IA nao traduz emoji).
 // 5. Linha que nem a IA leu aparece na previa (unread_lines): nada some calado.
+// 6. Velocidade (dono, 05/12: "ta demorando muito"): a IA recebe SO as linhas nao lidas, com
+//    o cabecalho da lista e os titulos acima de cada uma, em partes lidas ao mesmo tempo, e
+//    com prazo. Passou do prazo, a leitura falha inteira (nada gravado pela metade) e as
+//    linhas aparecem como nao lidas.
 
 const crypto = require('node:crypto');
 const { createListAdvisorService, createPostgresSupplierContextSource } = require('../../external-calc-list-advisor/v0/list-advisor');
@@ -60,6 +64,40 @@ function uncoveredPriceLines(content, queue) {
   return out;
 }
 
+// ---------- o que a IA le ----------
+// Partes de ate CHUNK_LINES linhas nao lidas. Cada parte leva: as 3 primeiras linhas da lista
+// (condicao, tipo de aparelho), os titulos acima de cada linha (modelo escrito na linha de cima)
+// e a propria linha, na ordem original. Trecho nao continuo e separado por "…".
+// O texto e copia fiel das linhas, entao a trava confere o trecho contra a lista inteira.
+const CHUNK_LINES = 8;
+const HEDGE_MS = 10000;   // sem resposta nesse tempo, sai uma segunda chamada igual
+function aiChunks(content, uncovered, chunkLines = CHUNK_LINES) {
+  const lines = String(content ?? '').split(/\r?\n/);
+  // So titulo entra como contexto: linha de preco de outra parte seria lida duas vezes.
+  const filled = i => i >= 0 && i < lines.length && lines[i].trim() !== ''
+    && !priceLike(lines[i]) && !/https?:\/\/|www\./i.test(lines[i]);
+  const head = [];
+  for (let i = 0; i < lines.length && head.length < 3; i++) if (filled(i)) head.push(i);
+  const contextOf = idx => {
+    const pick = new Set([idx]);
+    let titles = 0;                                    // titulos mais acima (sem preco)
+    for (let i = idx - 1; i >= 0 && titles < 2 && idx - i <= 25; i--) {
+      if (filled(i)) { pick.add(i); titles++; }
+    }
+    return pick;
+  };
+  const out = [];
+  for (let start = 0; start < uncovered.length; start += chunkLines) {
+    const pick = new Set(head);
+    for (const u of uncovered.slice(start, start + chunkLines)) for (const i of contextOf(u.line_number - 1)) pick.add(i);
+    const order = [...pick].sort((a, b) => a - b);
+    const text = [];
+    order.forEach((i, k) => { if (k > 0 && i !== order[k - 1] + 1) text.push('…'); text.push(lines[i]); });
+    out.push(text.join('\n'));
+  }
+  return out;
+}
+
 // ---------- configuracao ----------
 function aiConfig(env) {
   const text = n => (typeof env?.[n] === 'string' ? env[n].trim() : '');
@@ -68,8 +106,10 @@ function aiConfig(env) {
   if (!baseUrl || !authToken) return null;
   const model = text('EXTCALC_LIST_ADVISOR_ANTHROPIC_MODEL') || 'claude-sonnet-5-5';
   const promptVersion = text('EXTCALC_LIST_ADVISOR_PROMPT_VERSION') || PROMPT_VERSION_DEFAULT;
+  const timeoutMs = Number(text('EXTCALC_LIST_AI_TIMEOUT_MS')) || 60000;
+  const hedgeMs = Number(text('EXTCALC_LIST_AI_HEDGE_MS')) || HEDGE_MS;
   return { baseUrl, authToken, model, promptVersion, effort: text('EXTCALC_LIST_ADVISOR_EFFORT') || 'low',
-    engine: `anthropic:${model}:${promptVersion}` };
+    timeoutMs, hedgeMs, engine: `anthropic:${model}:${promptVersion}:chunks${CHUNK_LINES}` };
 }
 
 // ---------- leitura gravada ----------
@@ -82,27 +122,69 @@ async function loadReading({ env, token, sourceId, fetchImpl }) {
   return Array.isArray(rows) && rows[0] ? rows[0] : null;
 }
 
-async function readWithAi({ cfg, env, token, supplierId, filename, mimeType, content, fetchImpl }) {
-  const provider = createAnthropicListAdvisorProvider({
-    baseUrl: cfg.baseUrl, authToken: cfg.authToken, model: cfg.model,
-    promptVersion: cfg.promptVersion, effort: cfg.effort, fetchImpl
-  });
+async function readWithAi({ cfg, env, token, supplierId, filename, mimeType, content, fetchImpl, deadline }) {
   const supplierSource = createPostgresSupplierContextSource({
     supabaseUrl: env.SUPABASE_URL, anonKey: env.SUPABASE_ANON_KEY, accessToken: token, fetchImpl
   });
-  const service = createListAdvisorService({ provider, supplierSource });
-  let last;
-  // A IA as vezes devolve JSON fora do contrato (medido 05/12: 1 em 2). Uma nova tentativa.
-  for (let attempt = 1; attempt <= 2; attempt++) {
-    try {
-      return await service.interpret({ supplier_id: supplierId, filename, mime_type: mimeType, content });
-    } catch (e) {
-      last = e;
-      const retry = e?.code === 'PROVIDER_INVALID_RESPONSE' || /output invalido|incompleto|invalida|nao permitido/i.test(String(e?.message));
-      if (!retry) break;
-    }
+  // Uma chamada; o sinal corta no prazo da leitura ou quando a outra chamada ja respondeu.
+  const t0 = Date.now();
+  const run = (signal, label) => {
+    // Relogio proprio: no Node 20 o AbortSignal.timeout/any pode ser coletado antes de disparar
+    // (medido 05/12: chamada terminou aos 77s com prazo de 60s).
+    const aiFetch = (url, opts = {}) => {
+      if (!String(url).endsWith('/v1/messages')) return fetchImpl(url, opts);
+      const ctrl = new AbortController();
+      const stop = () => ctrl.abort();
+      const timer = setTimeout(stop, Math.max(1, deadline - Date.now()));
+      if (signal.aborted) stop(); else signal.addEventListener('abort', stop, { once: true });
+      return Promise.resolve(fetchImpl(url, { ...opts, signal: ctrl.signal }))
+        .then(async r => {                         // corpo lido aqui dentro, sob o mesmo prazo
+          if (typeof r?.text !== 'function') return r;
+          const body = await r.text();
+          return { ok: r.ok, status: r.status, json: async () => JSON.parse(body) };
+        })
+        .finally(() => { clearTimeout(timer); signal.removeEventListener('abort', stop); });
+    };
+    const provider = createAnthropicListAdvisorProvider({
+      baseUrl: cfg.baseUrl, authToken: cfg.authToken, model: cfg.model,
+      promptVersion: cfg.promptVersion, effort: cfg.effort, fetchImpl: aiFetch
+    });
+    const ts = Date.now() - t0;
+    return createListAdvisorService({ provider, supplierSource })
+      .interpret({ supplier_id: supplierId, filename, mime_type: mimeType, content })
+      .then(r => { console.info('[ai-fallback] chamada', label, 'inicio', ts, 'fim', Date.now() - t0, 'ok', r.offers.length); return r; },
+        e => { console.info('[ai-fallback] chamada', label, 'inicio', ts, 'fim', Date.now() - t0, 'erro', e?.code || e?.name); throw e; });
+  };
+  const retryable = e => e?.code === 'PROVIDER_INVALID_RESPONSE' || e?.code === 'PROVIDER_UNAVAILABLE'
+    || /output invalido|incompleto|invalida|nao permitido/i.test(String(e?.message));
+  // A IA oscila (medido 05/12: a mesma parte em 15s e em 48s) e as vezes devolve JSON fora do
+  // contrato. Segunda chamada igual: aos HEDGE_MS sem resposta, ou na hora se a primeira falhar.
+  // Vale a primeira que responder; a outra e cortada.
+  const first = new AbortController(), second = new AbortController();
+  let startSecond, cancelSecond, timer;
+  const p2 = new Promise((resolve, reject) => {
+    let started = false;
+    cancelSecond = err => { if (started) return; started = true; clearTimeout(timer); reject(err); };
+    startSecond = () => {
+      if (started) return; started = true; clearTimeout(timer);
+      if (Date.now() >= deadline - 5000) return reject(Object.assign(new Error('prazo da IA esgotado'), { code: 'AI_TIMEOUT' }));
+      run(second.signal, 2).then(resolve, reject);
+    };
+    timer = setTimeout(startSecond, Math.min(cfg.hedgeMs ?? HEDGE_MS, Math.max(0, deadline - Date.now())));
+  });
+  const p1 = run(first.signal, 1).catch(e => {
+    console.info('[ai-fallback] tentativa 1', JSON.stringify({ code: e?.code || null, message: String(e?.message || '').slice(0, 160) }));
+    if (retryable(e)) startSecond(); else { cancelSecond(e); second.abort(); }
+    throw e;
+  });
+  p2.catch(() => {});
+  try {
+    return await Promise.any([p1, p2]);
+  } catch (agg) {
+    throw (agg?.errors || []).find(e => e?.code !== 'AI_TIMEOUT') || agg?.errors?.[0] || agg;
+  } finally {
+    clearTimeout(timer); first.abort(); second.abort();
   }
-  throw last;
 }
 
 // ---------- juntar ----------
@@ -193,8 +275,14 @@ async function augmentWithAi(built, { env, token, command, helpers, fetchImpl = 
 
   if (!interpretation) {
     try {
-      const fresh = await readWithAi({ cfg, env, token, supplierId: command.supplier_id,
-        filename: built.filename, mimeType: command.mime_type || 'text/plain', content, fetchImpl });
+      const t0 = Date.now(), deadline = t0 + cfg.timeoutMs;
+      const parts = aiChunks(content, uncovered);
+      const reads = await Promise.all(parts.map(part => readWithAi({ cfg, env, token, supplierId: command.supplier_id,
+        filename: built.filename, mimeType: command.mime_type || 'text/plain', content: part, fetchImpl, deadline })));
+      console.info('[ai-fallback]', JSON.stringify({ source_id: built.source_id, uncovered: uncovered.length, parts: parts.length, ms: Date.now() - t0 }));
+      const fresh = { ...reads[0], input_hash: sha(content),
+        offers: [...new Map(reads.flatMap(r => r.offers).map(o => [JSON.stringify([o.source_excerpt, o.model, o.capacity_gb, o.color, o.price_amount_minor]), o])).values()],
+        ambiguities: reads.flatMap(r => r.ambiguities) };
       const stored = await helpers.rpc(env, token, 'extcalc_list_ai_reading_save_v0', {
         p_source_id: built.source_id,
         p_content_hash: built.canonical.source.content_hash,
@@ -206,6 +294,7 @@ async function augmentWithAi(built, { env, token, command, helpers, fetchImpl = 
       });
       interpretation = stored?.interpretation || null;  // primeira gravacao vence
     } catch (e) {
+      console.info('[ai-fallback]', JSON.stringify({ source_id: built.source_id, failed: String(e?.code || e?.name || 'AI_FAILED'), message: String(e?.message || '').slice(0, 200), stop_reason: e?.stop_reason, text_tail: e?.text_tail }));
       built.ai = { used: false, status: 'FAILED', error: String(e?.code || 'AI_FAILED') };
       return built;
     }
@@ -214,8 +303,14 @@ async function augmentWithAi(built, { env, token, command, helpers, fetchImpl = 
 
   const added = mergeAiReading({ built, interpretation, uncovered, supplierId: command.supplier_id, content, helpers });
   built.ai = { used: true, status: 'OK', cached: fromCache, offers_added: added, engine: cfg.engine };
-  built.unread_lines = uncoveredPriceLines(content, built.queue);
+  // Linha que a IA preferiu nao ler (ex.: "128gb | 128gb" com um preco so) leva o motivo dela.
+  const squash = v => String(v ?? '').replace(/\s+/g, ' ').trim();
+  const doubts = (interpretation.ambiguities || []).filter(a => a?.source_excerpt && a?.reason);
+  built.unread_lines = uncoveredPriceLines(content, built.queue).map(u => {
+    const hit = doubts.find(a => squash(u.raw).includes(squash(a.source_excerpt)) || squash(a.source_excerpt).includes(squash(u.raw)));
+    return hit ? { ...u, ai_reason: String(hit.reason).slice(0, 300) } : u;
+  });
   return built;
 }
 
-module.exports = { priceLike, uncoveredPriceLines, aiConfig, mergeAiReading, augmentWithAi };
+module.exports = { priceLike, uncoveredPriceLines, aiChunks, aiConfig, mergeAiReading, augmentWithAi };

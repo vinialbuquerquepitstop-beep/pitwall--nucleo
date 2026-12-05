@@ -133,8 +133,12 @@ function createAnthropicListAdvisorProvider(options = {}) {
         .map(block => block.text)
         .join('');
       if (!text) throw providerError('provider sem bloco de texto', 'PROVIDER_INVALID_RESPONSE');
-      try { return JSON.parse(unfence(text)); }
-      catch { throw providerError('provider JSON invalido', 'PROVIDER_INVALID_RESPONSE'); }
+      try { return JSON.parse(unfence(text)); } catch { /* tenta o objeto de dentro */ }
+      // Medido 05/12: as vezes vem texto ou cerca em volta do JSON. Vale o objeto de fora a fora.
+      const a = text.indexOf('{'), b = text.lastIndexOf('}');
+      if (a >= 0 && b > a) { try { return JSON.parse(text.slice(a, b + 1)); } catch { /* invalido */ } }
+      throw providerError('provider JSON invalido', 'PROVIDER_INVALID_RESPONSE',
+        { stop_reason: payload?.stop_reason ?? null, text_head: text.slice(0, 120), text_tail: text.slice(-120) });
     }
   };
 }
