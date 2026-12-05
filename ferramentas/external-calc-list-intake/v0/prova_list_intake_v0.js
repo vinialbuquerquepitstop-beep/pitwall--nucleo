@@ -285,6 +285,41 @@ const invalidBreakdown=parsed.queue.invalid_items.reduce((acc,item)=>{
 },{});
 console.log('REAL_COMERCIO_DIAGNOSTICS ambiguities='+JSON.stringify(ambiguityBreakdown)+' invalid='+JSON.stringify(invalidBreakdown));
 console.log('EXTERNAL_CALC_LIST_INTAKE_V0=PASS candidates='+parsed.queue.candidates.length+' auto='+partition.auto.length+' review='+partition.review.length);
+// Grade e origem separam ofertas (dono, 05/12/2026): "16 pro max preto foi confundido com dois
+// porque tem grade A e AB"; "existe iphone americano e chines".
+{
+  const go=c=>{const a=c.interpreted_offer.model?.attributes||{};return [a.seminovo?.grade??null,a.seminovo?.origem??a.origem??null];};
+  const dup=b=>b.queue.unresolved_ambiguities.filter(a=>a.cause==='duplicate_identity_different_price').length;
+  const sec=buildQueue({filename:'grade.txt',mime_type:'text/plain',content:[
+    '⬇️ SEMINOVOS GRADE A 🇺🇸','📱 16 Pro Max 256GB','⚫ Preto R$ 5.200','',
+    '⬇️ SEMINOVOS GRADE AB 🇺🇸','📱 16 Pro Max 256GB','⚫ Preto R$ 4.900'].join('\n')});
+  assert.deepStrictEqual(sec.queue.candidates.map(go),[['A','Americano'],['AB','Americano']],'grade do titulo da propria secao');
+  assert.strictEqual(dup(sec),0,'grade A e AB nao sao a mesma oferta');
+  assert.ok(sec.queue.candidates.every(c=>c.interpreted_offer.model.label==='iPhone 16 Pro Max'));
+
+  const inline=buildQueue({filename:'grade2.txt',mime_type:'text/plain',content:[
+    '📱 iPhone 16 Pro Max 256GB Preto Grade A R$ 5.200','📱 iPhone 16 Pro Max 256GB Preto Grade AB R$ 4.900',
+    '📱 iPhone 16 Pro Max 256GB Preto Grade A- R$ 4.700','📱 iPhone 16 Pro Max 256GB Preto Grade A+ R$ 5.400'].join('\n')});
+  assert.deepStrictEqual(inline.queue.candidates.map(c=>go(c)[0]),['A','AB','A-','A+']);
+  assert.ok(inline.queue.candidates.every(c=>c.interpreted_offer.model.id==='iphone_16_pro_max_256gb'),'preco, cor e grade fora do nome do modelo');
+  assert.strictEqual(dup(inline),0);
+
+  const origem=buildQueue({filename:'origem.txt',mime_type:'text/plain',content:[
+    '📱 iPhone 16 Pro Max 256GB Preto 🇺🇸 R$ 5.200','📱 iPhone 16 Pro Max 256GB Preto 🇨🇳 Chinês R$ 4.800'].join('\n')});
+  assert.deepStrictEqual(origem.queue.candidates.map(c=>go(c)[1]),['Americano','Chinês']);
+  assert.strictEqual(dup(origem),0,'americano e chines nao sao a mesma oferta');
+
+  const recusa=buildQueue({filename:'recusa.txt',mime_type:'text/plain',content:[
+    '*LISTA DE ATACADO*','*APARELHOS AMERICANOS LEGITIMOS* 🇺🇸','*OBS: NÃO TRABALHAMOS COM CHINA*🇨🇳','',
+    '📱*16 Pro Max 256gb*','🔋100%','💰5200','🖤 Preto','————————————','📱*16 Pro 256gb*','🔋95%','💰4600','🤍 Branco'].join('\n')});
+  assert.deepStrictEqual(recusa.queue.candidates.map(c=>go(c)[1]),['Americano','Americano'],'"nao trabalhamos com china" nao vira chines');
+
+  // Mesma grade e origem com dois precos continua duvida.
+  const igual=buildQueue({filename:'igual.txt',mime_type:'text/plain',content:[
+    '📱 iPhone 16 Pro Max 256GB Preto Grade A R$ 5.200','📱 iPhone 16 Pro Max 256GB Preto Grade A R$ 4.900'].join('\n')});
+  assert.strictEqual(dup(igual),1,'mesma grade e mesmo modelo com dois precos segue para a Revisao');
+}
+
 require('./prova_scoped_price_boundaries_v2');
 
 require('./prova_captain_scoped_variants_v1');

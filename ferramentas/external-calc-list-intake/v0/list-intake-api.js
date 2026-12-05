@@ -81,6 +81,10 @@ const COLOR_TEXT_ALIASES=[
  ['GLACIER','Glacial'],['GLACIAL','Glacial'],['BORDO','Bordô'],['BURGUNDY','Bordô']
 ];
 
+// Nome de cor escrito depois do modelo sai do nome do modelo (a cor tem campo proprio).
+const COLOR_WORD_RE=new RegExp('\\b(?:'+COLOR_TEXT_ALIASES.map(([w])=>w).sort((a,b)=>b.length-a.length)
+  .map(w=>w.replace(/[.*+?^${}()|[\]\\]/g,'\\$&').replace(/ /g,'\\s+')).join('|')+')\\b','giu');
+
 const COLOR_EMOJI_ALIASES=[
  ['🩵','Teal'],['⚫','Preto'],['⚪','Branco'],['🔵','Azul'],['🟣','Roxo'],['🟡','Gold'],['🟢','Verde'],
  ['🔴','Vermelho'],['🩷','Rosa'],['💛','Gold'],['🌹','Rosa'],['🔘','Natural'],['🩶','Cinza'],
@@ -206,7 +210,12 @@ function extractColorTokens(raw){
 }
 function sanitizeModelLabel(value){
  let label=String(value??'').normalize('NFKC');
- label=label.replace(/🇺🇸/gu,' ');
+ // Linha unica "iPhone 16 Pro Max 256GB Preto Grade AB 🇨🇳 R$ 4.900" (05/12/2026): preco, grade,
+ // origem e cor ficam fora do nome, senao o modelo nao casa com o catalogo.
+ label=label.replace(/(?:R\s*\$|💰|💵).*$/u,' ');
+ label=label.replace(GRADE_PHRASE_RE,' ');
+ label=label.replace(/🇺🇸|🇨🇳|🇧🇷|\b(?:american[oa]s?|chin[eê]s(?:a|es)?|china|naciona(?:l|is))\b/giu,' ');
+ label=label.replace(COLOR_WORD_RE,' ');
  label=label.replace(/\*?\bA\b\*?/giu,' ');
  label=label.replace(/\b(?:CPO|LACRADOS?|SEMINOVOS?)\b/giu,' ');
  label=label.replace(/\(\s*(?:gold|dourado|amarelo)\s*\)/giu,' ');
@@ -573,14 +582,44 @@ function batteryDetails(lines){
  }
  return {};
 }
+// Grade (dono, 05/12/2026): A+ e a melhor, A, A- pode ter marca, AB mais ou menos, B tem marca.
+// So com gatilho ("grade", "estado", ⭐) para nao confundir com a palavra "a".
+const GRADE_VALUE='(?:A\\s*\\/\\s*A\\+|A\\+|A-(?!\\s*\\d)|AB|A|B\\+|B|C)(?![A-Za-z0-9+])';
+const GRADE_PHRASE_RE=new RegExp('(?:\\bgrade|⭐)\\s*:?\\s*'+GRADE_VALUE,'giu');
+function gradeFromText(text){
+ const m=String(text??'').match(new RegExp('(?:\\bgrade|\\bestado|⭐)\\s*:?\\s*(?:grade\\s*)?('+GRADE_VALUE+')','iu'));
+ return m?m[1].replace(/\s+/gu,'').toUpperCase():null;
+}
+// Origem (dono, 05/12/2026: "existe iphone americano e chines"). Frase de recusa ("NAO TRABALHAMOS
+// COM CHINA 🇨🇳") nao marca nada. Duas origens no mesmo trecho: nao afirma nenhuma.
+function origemFromLines(lines){
+ const found=new Set();
+ for(const raw of lines){
+   const line=String(raw??'').replace(/\b(?:n[aã]o|sem|nunca)\b[^\n]{0,30}?(?:china|chin[eê]s\w*|american\w*)[\s*_~]*(?:🇨🇳|🇺🇸)?/giu,' ');
+   if(/🇺🇸|\bamerican[oa]s?\b|\busa\b/iu.test(line))found.add('Americano');
+   if(/🇨🇳|\bchin[eê]s(?:a|es)?\b|\bchina\b/iu.test(line))found.add('Chinês');
+   if(/🇧🇷|\bnaciona(?:l|is)\b/iu.test(line))found.add('Nacional');
+ }
+ return found.size===1?[...found][0]:null;
+}
+// Titulo de secao ("⬇️ SEMINOVOS GRADE AB 🇺🇸"): sem preco, sem capacidade, com letra, e com
+// marca de titulo (seta, tudo em maiuscula ou palavra de secao).
+function isSectionHeader(raw){
+ const line=String(raw??'');
+ if(!/[A-Za-zÀ-ú]/u.test(line)||/\d+\s*(?:gb|tb)\b/iu.test(line)||/(?:R\s*\$|💰|💵)/u.test(line)||/\d{3,}/.test(line))return false;
+ const letters=line.replace(/[^A-Za-zÀ-ú]/gu,'');
+ return /^[\s*_~]*(?:⬇️|⬇|👇|🔻|🔽)/u.test(line)
+   ||(letters.length>=4&&letters===letters.toLocaleUpperCase('pt-BR'))
+   ||/\b(?:lista|iphones|aparelhos|seminovos|usados|lacrados|vitrine|estoque)\b/iu.test(line);
+}
 function seminovoDetails(lines){
  const text=lines.join('\n');
  const out={};
  Object.assign(out,batteryDetails(lines));
- const grade=text.match(/\bgrade\s*([A-C]\+?(?:\s*\/\s*[A-C]\+?)?)/iu);
- if(grade)out.grade=grade[1].replace(/\s+/gu,'').toUpperCase();
- if(/🇺🇸|\bamerican[oa]s?\b|\busa\b/iu.test(text))out.origem='Americano';
- else if(/🇧🇷|\bnaciona(?:l|is)\b/iu.test(text))out.origem='Nacional';
+ const grade=gradeFromText(text);
+ if(grade)out.grade=grade;
+ const origem=origemFromLines(lines);
+ if(origem)out.origem=origem;
  if(/\b(?:sem|s\/)\s*caixa\b/iu.test(text))out.caixa=false;
  else if(/\b(?:com|c\/)\s*caixa\b/iu.test(text))out.caixa=true;
  const gar=text.match(/\bgarantia\D{0,6}(\d{1,3})\s*(dias?|m[eê]s(?:es)?|anos?)\b/iu);
@@ -720,24 +759,79 @@ function applySupplierListLayoutRules(queue,canonical){
    const otherColor=new Set(candidates.filter(o=>o!==c&&(o.review_evidence?.field_sources?.model||[])[0]===own)
      .flatMap(o=>o.review_evidence?.field_sources?.color||[]).filter(line=>!ownColor.has(line)));
    const lines=[];
-   for(let line=own;line<next;line+=1)if(rawByLine.has(line)&&!otherColor.has(line))lines.push(String(rawByLine.get(line)));
+   for(let line=own;line<next;line+=1){
+     // O titulo da proxima secao ("⬇️ GRADE AB") nao e deste bloco.
+     if(line>own&&isSectionHeader(rawByLine.get(line))&&!modelLines.has(line))break;
+     if(rawByLine.has(line)&&!otherColor.has(line))lines.push(String(rawByLine.get(line)));
+   }
    const details=seminovoDetails(lines);
    if(!details)continue;
    const model=c.interpreted_offer.model||{};
    c.interpreted_offer.model={...model,attributes:{...(model.attributes||{}),seminovo:details}};
    touched.add(c);
  }
+ for(const c of inheritSectionGradeOrigin(candidates,rawByLine))touched.add(c);
  for(const c of touched){
    c.offer_identity_fingerprint=offerIdentityFingerprint(c.interpreted_offer);
    c.offer_value_fingerprint=offerValueFingerprint(c.interpreted_offer);
  }
+ flagDuplicateIdentity(queue,rawByLine);
+}
+// Grade e origem do titulo da secao (dono, 05/12/2026): "⬇️ SEMINOVOS GRADE AB 🇺🇸" vale para as
+// ofertas abaixo dele que nao dizem a propria. O titulo mais proximo acima manda: secao sem
+// grade no titulo nao herda a grade de uma secao anterior. Lacrado nao tem grade, so origem.
+function gradeOrigemOf(offer){
+ const attrs=offer?.model?.attributes||{};
+ return {grade:attrs.seminovo?.grade??null,origem:attrs.seminovo?.origem??attrs.origem??null};
+}
+function inheritSectionGradeOrigin(candidates,rawByLine){
+ const modelLines=new Set(candidates.flatMap(c=>c.review_evidence?.field_sources?.model||[]));
+ const touched=[];
+ for(const c of candidates){
+   const fs=c.review_evidence?.field_sources||{};
+   const own=Math.min(...[...(fs.model||[]),...(fs.price||[])].filter(Number.isSafeInteger));
+   if(!Number.isFinite(own))continue;
+   const group=[];
+   let line=own-1;
+   for(;line>=1;line--){                                   // acha o titulo mais proximo acima
+     const raw=rawByLine.get(line);
+     if(raw!==undefined&&!modelLines.has(line)&&isSectionHeader(raw))break;
+   }
+   for(;line>=1;line--){                                   // junta o titulo de varias linhas
+     const raw=rawByLine.get(line);
+     if(raw===undefined||!String(raw).trim())continue;
+     if(modelLines.has(line)||!isSectionHeader(raw))break;
+     group.push(String(raw));
+   }
+   if(!group.length)continue;
+   const lacrado=/^(?:lacrado|novo|cpo)/iu.test(String(c.interpreted_offer.condition??''));
+   const now=gradeOrigemOf(c.interpreted_offer);
+   const grade=!lacrado&&!now.grade?gradeFromText(group.join('\n')):null;
+   const origem=!now.origem?origemFromLines(group):null;
+   if(!grade&&!origem)continue;
+   const model=c.interpreted_offer.model||{};
+   const attrs={...(model.attributes||{})};
+   if(lacrado){if(origem)attrs.origem=origem;}
+   else attrs.seminovo={...(attrs.seminovo||{}),...(grade?{grade}:{}),...(origem?{origem}:{})};
+   c.interpreted_offer.model={...model,attributes:attrs};
+   const tr=(c.trace||[]).find(item=>item?.field==='model');
+   if(tr)tr.rules=[...new Set([...(tr.rules||[]),'list_intake:section_grade_origin'])];
+   touched.push(c);
+ }
+ return touched;
+}
+function flagDuplicateIdentity(queue,rawByLine){
+ const candidates=queue.candidates||[];
  // 6. Rede de seguranca: mesma oferta (modelo, capacidade, cor, condicao) repetida com precos
  //    diferentes na mesma lista vira duvida, nunca calada. Sem cor: a cor se perdeu. Com cor
  //    (dono, 05/12/2026): a conferencia e por modelo e cor, e a diferenca (bateria etc.) nao
  //    separa as ofertas, entao quem escolhe e a pessoa na Revisao.
+ //    Grade e origem separam (dono, 05/12/2026): 16 Pro Max Preto grade A e grade AB, ou
+ //    americano e chines, sao ofertas diferentes, nao o mesmo aparelho com dois precos.
  const byIdentity=new Map();
  for(const c of candidates){
-   const k=c.offer_identity_fingerprint;
+   const go=gradeOrigemOf(c.interpreted_offer);
+   const k=JSON.stringify([c.offer_identity_fingerprint,go.grade,go.origem]);
    if(!byIdentity.has(k))byIdentity.set(k,[]);
    byIdentity.get(k).push(c);
  }
@@ -855,6 +949,30 @@ function buildQueue(body){
  }
  return {type,filename,canonical,queue,analysis_id,source_id};
 }
+// Oferta lida pela IA ganha a mesma grade/origem das regras: da propria linha e do titulo da secao.
+function applyGradeOrigemAfterAi(built){
+ const rawByLine=new Map((built.canonical?.blocks||[])
+   .map(block=>[block?.provenance?.row,String(block?.text??'')])
+   .filter(([line])=>Number.isSafeInteger(line)));
+ const candidates=built.queue.candidates||[];
+ const touched=new Set();
+ for(const c of candidates){
+   if(!/ai-fallback/u.test(String(c.interpretation_engine_version??'')))continue;
+   if(/^(?:lacrado|novo|cpo)/iu.test(String(c.interpreted_offer.condition??'')))continue;
+   if(c.interpreted_offer.model?.attributes?.seminovo)continue;
+   const details=seminovoDetails((c.review_evidence?.source_lines||[]).map(l=>String(l?.raw??'')));
+   if(!details)continue;
+   const model=c.interpreted_offer.model||{};
+   c.interpreted_offer.model={...model,attributes:{...(model.attributes||{}),seminovo:details}};
+   touched.add(c);
+ }
+ for(const c of inheritSectionGradeOrigin(candidates,rawByLine))touched.add(c);
+ for(const c of touched){
+   c.offer_identity_fingerprint=offerIdentityFingerprint(c.interpreted_offer);
+   c.offer_value_fingerprint=offerValueFingerprint(c.interpreted_offer);
+ }
+ flagDuplicateIdentity(built.queue,rawByLine);
+}
 async function processListIntakeCommand({env,token,rawCommand}={}){
  if(!env)throw new Error('env obrigatorio');
  if(!token)throw Object.assign(new Error('autenticacao obrigatoria'),{code:'UNAUTHENTICATED',status:401});
@@ -862,6 +980,7 @@ async function processListIntakeCommand({env,token,rawCommand}={}){
  const built=buildQueue(command);
  // IA na entrada quando as regras deixam linha com preco sem ler (05/12/2026).
  await augmentWithAi(built,{env,token,command,helpers:{identifyModel,colorsFromText,offerIdentityFingerprint,offerValueFingerprint,rpc}});
+ if(built.ai?.used)applyGradeOrigemAfterAi(built);
  const aiOut={ai:built.ai,unread_lines:(built.unread_lines||[]).slice(0,50)};
  if(command.mode==='preview'){
    if(command.batch_offset!==undefined||command.expected_content_hash||command.expected_source_id){
@@ -880,6 +999,8 @@ async function processListIntakeCommand({env,token,rawCommand}={}){
        capacity_gb:item.candidate.interpreted_offer?.capacity_gb??null,
        condition:item.candidate.interpreted_offer?.condition||null,
        color:item.candidate.interpreted_offer?.color||null,
+       grade:gradeOrigemOf(item.candidate.interpreted_offer).grade,
+       origem:gradeOrigemOf(item.candidate.interpreted_offer).origem,
        price:item.candidate.interpreted_offer?.price||null,
        reasons:item.assessment.reasons,
        ambiguity_causes:entry.ambiguity_causes||item.ambiguity_causes||[]
