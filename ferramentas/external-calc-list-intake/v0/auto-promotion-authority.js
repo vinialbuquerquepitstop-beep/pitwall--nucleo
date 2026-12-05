@@ -82,6 +82,15 @@ function hasExplicitCurrency(candidate){
   const sourceLines=candidate?.review_evidence?.source_lines||[];
   return sourceLines.some(line=>priceLines.has(line.line_number)&&/(?:R\s*\$|\bBRL\b)/i.test(String(line.raw||'')));
 }
+// Dono, 05/12/2026: "conta como real sempre". Preco sem simbolo e real; so moeda estrangeira
+// explicita na linha do preco (US$, USD, EUR, euro, ou "$" sem o R) manda para conferencia.
+function hasForeignCurrency(candidate){
+  const priceTrace=(candidate?.trace||[]).find(item=>item?.field==='price');
+  const priceLines=new Set((priceTrace?.sources||[]).filter(Number.isSafeInteger));
+  const sourceLines=candidate?.review_evidence?.source_lines||[];
+  return sourceLines.some(line=>priceLines.has(line.line_number)
+    &&/(?:(?<!R\s?)\$|\bUSD\b|\bEUR\b|€|\bd[oó]lar(?:es)?\b)/iu.test(String(line.raw||'')));
+}
 function truncatedPriceEvidenceLines(candidate){
   const priceTrace=traceByField(candidate).price;
   const priceLines=new Set((priceTrace?.sources||[]).filter(Number.isSafeInteger));
@@ -104,7 +113,7 @@ function evaluateAutoPromotion(candidate,context={}){
   if(context.supplierBindingAmbiguous===true)reasons.push('SUPPLIER_BINDING_AMBIGUOUS');
   if(!offer.model?.id||!offer.model?.label)reasons.push('MODEL_IDENTITY_MISSING');
   if(!Number.isSafeInteger(offer.price?.amount_minor)||offer.price.amount_minor<=0||offer.price.currency!=='BRL')reasons.push('PRICE_INVALID');
-  if(!hasExplicitCurrency(candidate))reasons.push('CURRENCY_NOT_EXPLICIT');
+  if(hasForeignCurrency(candidate))reasons.push('CURRENCY_FOREIGN');
   if(hasCapacityToken(offer.model?.label)&&!Number.isInteger(offer.capacity_gb))reasons.push('CAPACITY_EXPECTED_BUT_MISSING');
 
   const trace=traceByField(candidate);
@@ -178,7 +187,9 @@ function partitionCandidates(queue,authority={}){
       ambiguities:queue?.unresolved_ambiguities||[]
     });
     if(assessment.eligible)auto.push({candidate,promoted:promoteCandidate(candidate,assessment),assessment});
-    else review.push({candidate,assessment});
+    else review.push({candidate,assessment,
+      ambiguity_causes:[...new Set(linkedMaterialAmbiguities(candidate,queue?.unresolved_ambiguities||[])
+        .map(item=>item?.cause).filter(cause=>typeof cause==='string'&&cause))]});
   }
   return {auto,review};
 }
@@ -187,6 +198,7 @@ module.exports={
   AUTO_PROMOTION_VERSION,
   evaluateAutoPromotion,
   hasExplicitCurrency,
+  hasForeignCurrency,
   promoteCandidate,
   partitionCandidates
 };

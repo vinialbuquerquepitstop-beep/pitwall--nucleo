@@ -500,14 +500,33 @@ function yellowIsGold(label){
  if(n)return Number(n[1])>=16;
  return /\biphone\s*(?:air|duo)\b/iu.test(text);
 }
+// Bateria do seminovo (dono, 05/12/2026): guardar o que a lista disser, do jeito que disser.
+// Faixa ("85 a 90", "85-90%", "85/90"), valor unico ("🔋87") ou minimo ("acima de 85", "90+").
+// Minimo sem teto nao ganha maximo inventado. O texto original vai junto em bateria_texto.
+// So casa com gatilho de bateria (🔋, bat, bateria, saude, seminovo) e numero entre 50 e 100.
+function batteryDetails(lines){
+ const re=/(?:🔋|\bbat(?:eria)?\b\.?|\bsa[uú]de\b|\bseminov[oa]\b)[^\d\n]{0,24}?(\d{2,3})\s*%?(?:\s*(?:a|à|ao|ha|-|–|\/|ate|até)\s*(\d{2,3})\s*%?|\s*(\+))?/iu;
+ for(const line of lines){
+   const m=String(line??'').match(re);
+   if(!m)continue;
+   const a=Number(m[1]),b=m[2]===undefined?null:Number(m[2]);
+   const ok=(v)=>v>=50&&v<=100;
+   if(!ok(a)||(b!==null&&!ok(b)))continue;
+   const before=String(line).slice(0,m.index);
+   const minimo=m[3]==='+'||/\b(?:acima|mais|min(?:imo|ima)?|m[ií]n\.?|a\s+partir)\b[^\d]*$/iu.test(before+m[0].slice(0,m[0].indexOf(m[1])));
+   const out={};
+   if(b!==null){out.bateria_min_pct=Math.min(a,b);out.bateria_max_pct=Math.max(a,b);}
+   else if(minimo){out.bateria_min_pct=a;}
+   else{out.bateria_min_pct=a;out.bateria_max_pct=a;}
+   out.bateria_texto=m[0].replace(/\s+/gu,' ').trim().slice(0,80);
+   return out;
+ }
+ return {};
+}
 function seminovoDetails(lines){
  const text=lines.join('\n');
  const out={};
- const bat=text.match(/(?:🔋|\bbat(?:eria)?\b|\bseminov[oa]\b)[^\d\n]{0,12}(\d{2,3})\s*%(?:\s*(?:a|ha|à|-|ate|até)\s*(\d{2,3})\s*%)?/iu);
- if(bat){
-   const a=Number(bat[1]),b=Number(bat[2]??bat[1]);
-   if(a>0&&a<=100&&b>0&&b<=100){out.bateria_min_pct=Math.min(a,b);out.bateria_max_pct=Math.max(a,b);}
- }
+ Object.assign(out,batteryDetails(lines));
  const grade=text.match(/\bgrade\s*([A-C]\+?(?:\s*\/\s*[A-C]\+?)?)/iu);
  if(grade)out.grade=grade[1].replace(/\s+/gu,'').toUpperCase();
  if(/🇺🇸|\bamerican[oa]s?\b|\busa\b/iu.test(text))out.origem='Americano';
@@ -662,12 +681,12 @@ function applySupplierListLayoutRules(queue,canonical){
    c.offer_identity_fingerprint=offerIdentityFingerprint(c.interpreted_offer);
    c.offer_value_fingerprint=offerValueFingerprint(c.interpreted_offer);
  }
- // 6. Rede de seguranca: oferta SEM COR (palavra de cor desconhecida) repetida com precos diferentes
- //    na mesma lista: a cor se perdeu e as ofertas ficaram iguais. Nunca calado. Restrita a cor vazia
- //    de proposito: com cor presente, repeticao pode ser outra variacao (bateria etc.), padrao a mapear.
+ // 6. Rede de seguranca: mesma oferta (modelo, capacidade, cor, condicao) repetida com precos
+ //    diferentes na mesma lista vira duvida, nunca calada. Sem cor: a cor se perdeu. Com cor
+ //    (dono, 05/12/2026): a conferencia e por modelo e cor, e a diferenca (bateria etc.) nao
+ //    separa as ofertas, entao quem escolhe e a pessoa na Revisao.
  const byIdentity=new Map();
  for(const c of candidates){
-   if(c.interpreted_offer.color)continue;
    const k=c.offer_identity_fingerprint;
    if(!byIdentity.has(k))byIdentity.set(k,[]);
    byIdentity.get(k).push(c);
@@ -809,7 +828,8 @@ async function processListIntakeCommand({env,token,rawCommand}={}){
        condition:item.candidate.interpreted_offer?.condition||null,
        color:item.candidate.interpreted_offer?.color||null,
        price:item.candidate.interpreted_offer?.price||null,
-       reasons:item.assessment.reasons
+       reasons:item.assessment.reasons,
+       ambiguity_causes:entry.ambiguity_causes||item.ambiguity_causes||[]
      };
    };
    return {
@@ -876,6 +896,17 @@ async function processListIntakeCommand({env,token,rawCommand}={}){
      if(promoted.idempotent===true)idempotent+=1;
    }else{
      review_required+=1;
+     // Motivo ao lado do snapshot imutavel, para a Revisao dizer por que o item esta la.
+     const recorded=await rpc(env,token,'extcalc_record_review_reasons_v0',{
+       p_analysis_id:item.candidate.analysis_id,
+       p_offer_id:item.candidate.offer_id,
+       p_offer_revision:item.candidate.offer_revision,
+       p_reasons:item.assessment.reasons,
+       p_ambiguity_causes:item.ambiguity_causes||[]
+     });
+     if(recorded?.ok!==true){
+       throw Object.assign(new Error('confirmacao do motivo de revisao invalida'),{code:'LIST_INTAKE_PERSIST_ACK_INVALID',status:502});
+     }
      for(const reason of item.assessment.reasons){
        review_reasons[reason]=(review_reasons[reason]||0)+1;
      }

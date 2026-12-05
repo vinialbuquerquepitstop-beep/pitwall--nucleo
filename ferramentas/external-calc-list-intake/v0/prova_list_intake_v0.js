@@ -1,7 +1,7 @@
 'use strict';
 const assert=require('assert');
 const {buildQueue}=require('./list-intake-api');
-const {partitionCandidates,hasExplicitCurrency}=require('./auto-promotion-authority');
+const {partitionCandidates,hasExplicitCurrency,hasForeignCurrency}=require('./auto-promotion-authority');
 
 const sample=[
   'Fornecedor Alpha — ATACADO',
@@ -61,8 +61,18 @@ assert.deepStrictEqual(onCellScoped.queue.candidates.map(c=>c.interpreted_offer.
  // Dono, 04/12/2026: "anatel nao pode se perder". Antes esta linha esperava 'Branco' (Anatel perdido).
  ['Branco Anatel','Prata','Prata','Branco','Rosa','Teal','Preto','Prata']);
 const onCellAssessment=partitionCandidates(onCellScoped.queue);
-assert.strictEqual(onCellAssessment.review.length,8,'preços sem moeda explícita devem ficar para revisão');
-assert.ok(onCellAssessment.review.every(x=>x.assessment.reasons.includes('CURRENCY_NOT_EXPLICIT')));
+// Dono, 05/12/2026: preco sem simbolo conta como real. Continuam em revisao so porque a previa
+// nao tem fornecedor vinculado; moeda nao e motivo.
+assert.strictEqual(onCellAssessment.review.length,8);
+assert.ok(onCellAssessment.review.every(x=>!x.assessment.reasons.some(r=>r.startsWith('CURRENCY_'))),'preço sem símbolo é real');
+// Moeda estrangeira explicita continua indo para conferencia.
+for(const [linha,esperado] of [['💵 $ 4.321,00',true],['💵 US$ 900',true],['💵 R$ 4.321,00',false],['💵 4.321,00',false]]){
+  const q=buildQueue({filename:'moeda.txt',mime_type:'text/plain',content:['iPhone 16 256GB','🎨 Preto',linha].join('\n')}).queue;
+  const c=q.candidates[0];
+  if(!c){assert.ok(esperado,'linha sem candidato: '+linha);continue;}
+  assert.strictEqual(hasForeignCurrency(c),esperado,linha);
+  assert.strictEqual(partitionCandidates(q).review.concat(partitionCandidates(q).auto).some(x=>(x.assessment?.reasons||[]).includes('CURRENCY_FOREIGN')),esperado,linha);
+}
 assert.strictEqual(onCellAssessment.review.filter(x=>x.assessment.reasons.includes('CAPACITY_EXPECTED_BUT_MISSING')).length,2);
 // Não aceitar números fora de linhas coloridas (datas, contato, identificação comercial).
 const nonPriceContext=buildQueue({filename:'oncell-guard.txt',mime_type:'text/plain',content:[
@@ -103,10 +113,8 @@ console.log('REAL_COMERCIO_RESIDUAL_INVALID='+JSON.stringify(parsed.queue.invali
 assert.strictEqual(parsed.queue.unresolved_ambiguities.length,0,'lista REAL COMERCIO nao deve deixar ambiguidade estrutural falsa');
 assert.strictEqual(parsed.queue.invalid_items.length,0,'linhas vazias, divisores e metadados nao devem aparecer como invalidos');
 assert.strictEqual(partition.auto.length+partition.review.length,18);
-assert.ok(partition.auto.every(item=>hasExplicitCurrency(item.candidate)),
-  'nenhuma oferta sem moeda expressa pode ser considerada válida automaticamente');
-assert.ok(partition.review.every(item=>hasExplicitCurrency(item.candidate)||
-  item.assessment.reasons.includes('CURRENCY_NOT_EXPLICIT')));
+assert.ok(partition.auto.every(item=>!hasForeignCurrency(item.candidate)),
+  'nenhuma oferta em moeda estrangeira pode ser considerada válida automaticamente');
 assert.ok(partition.auto.every(item=>item.promoted.domain_outcome==='VALID'));
 assert.ok(partition.auto.every(item=>item.promoted.review===null));
 

@@ -7,8 +7,10 @@ const supplierB='22222222-2222-4222-8222-222222222222';
 const list={
   filename:'lista.txt',
   mime_type:'text/plain',
+  // 18 ofertas DISTINTAS (modelo x capacidade). Desde 05/12/2026 a mesma oferta repetida com
+  // preco diferente vira duvida (regra 6), e esta prova mede paginacao e recuperacao, nao duplicata.
   content:Array.from({length:18},(_,i)=>[
-    'iPhone 15 128GB',
+    'iPhone '+(11+i%6)+' '+[128,256,512][Math.floor(i/6)]+'GB',
     'Preto',
     'R$ '+(4500+i)+',00'
   ].join('\n')).join('\n\n'),
@@ -168,6 +170,11 @@ const previewFor=supplier_id=>processListIntakeCommand({
     events.length=0;
     const recovered=await run(partialSupplier,0,partialPreview.content_hash,partialPreview.source_id);
     assert.equal(recovered.persisted,Math.min(8,a.queue.candidates.length));
+    // Dono, 05/12/2026: cada item que cai na Revisao leva o motivo gravado ao lado.
+    const reasonCalls=events.filter(x=>x.rpc==='extcalc_record_review_reasons_v0');
+    assert.equal(reasonCalls.length,recovered.review_required,'um motivo gravado por item em revisao');
+    assert.ok(reasonCalls.every(x=>Array.isArray(x.payload.p_reasons)&&x.payload.p_reasons.length>0
+      &&typeof x.payload.p_offer_id==='string'&&Number.isSafeInteger(x.payload.p_offer_revision)));
     assert.ok(recovered.idempotent>0,'retry must reuse the earlier candidate');
     // HTTP 200 without explicit RPC acknowledgement must fail closed.
     const ackSupplier='44444444-4444-4444-8444-444444444444';
@@ -206,8 +213,9 @@ const previewFor=supplier_id=>processListIntakeCommand({
     const qualityLike={
       filename:'quality-25-repro.txt',
       mime_type:'text/plain',
+      // 25 ofertas DISTINTAS (modelo x cor): ver a nota da primeira fixture (regra 6, 05/12/2026).
       content:Array.from({length:25},(_,i)=>[
-        'iPhone 15 128GB','Preto','R$ '+(4800+i)+',00'
+        'iPhone '+(11+i%5)+' 128GB',['Preto','Branco','Azul','Verde','Rosa'][Math.floor(i/5)],'R$ '+(4800+i)+',00'
       ].join('\n')).join('\n\n')
     };
     const qualityQueue=buildQueue({...qualityLike,supplier_id:qualitySupplier});
@@ -254,6 +262,22 @@ const previewFor=supplier_id=>processListIntakeCommand({
     subrequestLimit=Infinity;
     assert.equal(qualityTotal,25);
     assert.equal(qualityPages,4);
+
+    // Item que cai na Revisao (mesmo modelo e cor, dois precos) leva o motivo e a causa da duvida.
+    const dupSupplier='44444444-4444-4444-8444-444444444444';
+    const dupList={filename:'dup.txt',mime_type:'text/plain',content:[
+      'iPhone 15 128GB','Preto','R$ 4.500,00','','iPhone 15 128GB','Preto','R$ 4.600,00'].join('\n')};
+    const dupBuilt=buildQueue({...dupList,supplier_id:dupSupplier});
+    events.length=0;
+    const dupApplied=await processListIntakeCommand({
+      env:{SUPABASE_URL:'https://stub.invalid',SUPABASE_ANON_KEY:'test-key'},token:'test-token',
+      rawCommand:{...dupList,mode:'apply',supplier_id:dupSupplier,
+        expected_content_hash:dupBuilt.canonical.source.content_hash,expected_source_id:dupBuilt.source_id}});
+    const dupReasons=events.filter(x=>x.rpc==='extcalc_record_review_reasons_v0');
+    assert.ok(dupApplied.review_required>=2,'duplicata com preco diferente vai para revisao');
+    assert.equal(dupReasons.length,dupApplied.review_required,'um motivo gravado por item em revisao');
+    assert.ok(dupReasons.every(x=>x.payload.p_reasons.includes('MATERIAL_AMBIGUITY_LINKED')
+      &&x.payload.p_ambiguity_causes.includes('duplicate_identity_different_price')));
 
     console.log('INTAKE_BOUNDED_PAGING_REAL_PARSER=PASS',{
       candidates:a.queue.candidates.length,pages,replay_idempotent:replay.idempotent

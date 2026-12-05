@@ -93,6 +93,37 @@ function createPostgresReviewCandidateRepository(options = {}) {
       return clone(payload);
     },
 
+    // Motivo de cada item da Revisao (tabela extcalc_review_candidate_reason, RLS por tenant).
+    // Item aplicado antes de 05/12/2026 nao tem motivo gravado: volta sem review_reasons.
+    // Falha ao ler o motivo nao derruba a fila: o motivo e ajuda, a fila e o trabalho.
+    async attachReviewReasonsImpl(queue) {
+      if (!queue.length) return queue;
+      const analyses = [...new Set(queue.map(c => c.analysis_id))];
+      const quoted = analyses.map(id => '"' + String(id).replace(/["\\]/g, '') + '"').join(',');
+      const params = new URLSearchParams({
+        analysis_id: `in.(${quoted})`,
+        select: 'analysis_id,offer_id,offer_revision,reasons,ambiguity_causes'
+      });
+      try {
+        const response = await fetchImpl(
+          joinUrl(supabaseUrl, `/rest/v1/extcalc_review_candidate_reason?${params.toString()}`),
+          { method: 'GET', headers: authHeaders(anonKey, accessToken) }
+        );
+        const rows = await readJson(response);
+        if (!response.ok || !Array.isArray(rows)) return queue;
+        const byKey = new Map(rows.map(r => [`${r.analysis_id}|${r.offer_id}|${r.offer_revision}`, r]));
+        return queue.map(c => {
+          const r = byKey.get(`${c.analysis_id}|${c.offer_id}|${c.offer_revision}`);
+          return r ? { ...c, review_reasons: {
+            reasons: Array.isArray(r.reasons) ? r.reasons : [],
+            ambiguity_causes: Array.isArray(r.ambiguity_causes) ? r.ambiguity_causes : []
+          } } : c;
+        });
+      } catch {
+        return queue;
+      }
+    },
+
     async listPendingCandidates(options = {}) {
       const limit = Number.isSafeInteger(options.limit) ? options.limit : 50;
       if (limit < 1 || limit > 100) throw new Error('limit invalido');
@@ -113,7 +144,8 @@ function createPostgresReviewCandidateRepository(options = {}) {
       if (!Array.isArray(payload)) {
         throw new Error('EXTCALC_REVIEW_QUEUE_LOAD_FAILED: resposta invalida');
       }
-      return payload.map(row => assertCandidateIdentity(row.candidate_snapshot));
+      const queue = payload.map(row => assertCandidateIdentity(row.candidate_snapshot));
+      return this.attachReviewReasonsImpl(queue);
     },
 
     async loadCandidate(identity) {

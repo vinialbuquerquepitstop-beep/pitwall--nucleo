@@ -121,7 +121,7 @@ ok('seminovo ganha os campos que a lista traz, na gaveta model.attributes.semino
   const sem = (t) => buildQueue({ filename: 'x.txt', mime_type: 'text/plain', content: t }).queue.candidates
     .map(c => [c.interpreted_offer.color, c.interpreted_offer.model.attributes.seminovo ?? null]);
   const unico = sem('📱 IPHONE 16 PRO 256GB\n\n🇺🇸 Americano • Seminovo\n⭐ Grade A / A+\n🔋 Bateria 79% a 84%\n🛡️ Garantia 1 mês\n\n💰 R$ 3.989\n');
-  assert.deepStrictEqual(unico[0][1], { bateria_min_pct: 79, bateria_max_pct: 84, grade: 'A/A+', origem: 'Americano', garantia: '1 mês' });
+  assert.deepStrictEqual(unico[0][1], { bateria_min_pct: 79, bateria_max_pct: 84, bateria_texto: '🔋 Bateria 79% a 84%', grade: 'A/A+', origem: 'Americano', garantia: '1 mês' });
   const defeito = sem('📱iPhone 17 Pro Max 256gb\n➡️Seminovo 97% - Face ID OFF\n💈Laranja\n💵 R$4.500,00\n');
   assert.strictEqual(defeito[0][1].bateria_min_pct, 97);
   assert.match(defeito[0][1].observacao, /Face ID OFF/);
@@ -133,6 +133,35 @@ ok('seminovo ganha os campos que a lista traz, na gaveta model.attributes.semino
   assert.deepStrictEqual([porCor.Branco.bateria_min_pct, porCor.Branco.bateria_max_pct], [85, 100]);
   // Lacrado nao ganha campo de seminovo.
   assert.deepStrictEqual(sem('*📢LISTA LACRADOS📢*\n\n📱iPhone 15 128gb 🇺🇸\n💈Azul\n💵 3.899,99\n').map(r => r[1]), [null]);
+});
+
+ok('bateria do seminovo: guarda o que a lista disser, faixa, unico ou minimo (dono, 05/12)', () => {
+  const bat = (linha) => {
+    const s = buildQueue({ filename: 'x.txt', mime_type: 'text/plain', content: `📱iPhone 13 128GB Seminovo\n${linha}\n💈Azul\n💵 R$ 1.900,00\n` })
+      .queue.candidates[0].interpreted_offer.model.attributes.seminovo ?? {};
+    return [s.bateria_min_pct ?? null, s.bateria_max_pct ?? null, s.bateria_texto ?? null];
+  };
+  assert.deepStrictEqual(bat('🔋85%'), [85, 85, '🔋85%']);
+  assert.deepStrictEqual(bat('Bateria 85 a 90'), [85, 90, 'Bateria 85 a 90']);
+  assert.deepStrictEqual(bat('bat 85-90%'), [85, 90, 'bat 85-90%']);
+  assert.deepStrictEqual(bat('🔋 87'), [87, 87, '🔋 87']);
+  assert.deepStrictEqual(bat('Bateria 85% a 90%'), [85, 90, 'Bateria 85% a 90%']);
+  assert.deepStrictEqual(bat('🔋85/90'), [85, 90, '🔋85/90']);
+  assert.deepStrictEqual(bat('Saude da bateria 88%'), [88, 88, 'Saude da bateria 88%']);
+  // "acima de" e "+" sao minimo sem teto: nunca inventar maximo.
+  assert.deepStrictEqual(bat('Bateria acima de 85%'), [85, null, 'Bateria acima de 85%']);
+  assert.deepStrictEqual(bat('bat. 90+'), [90, null, 'bat. 90+']);
+  // sem informacao de bateria: nada e inventado.
+  assert.deepStrictEqual(bat('Grade A'), [null, null, null]);
+});
+
+ok('seminovo: mesmo modelo e cor com bateria e preco diferentes vira duvida (dono, 05/12)', () => {
+  const q = buildQueue({ filename: 'x.txt', mime_type: 'text/plain', content:
+    '📱iPhone 13 128GB Seminovo\n🔋85%\n💈Azul\n💵 R$ 1.800,00\n\n📱iPhone 13 128GB Seminovo\n🔋95%\n💈Azul\n💵 R$ 2.000,00\n' }).queue;
+  assert.strictEqual(q.candidates.length, 2);
+  const amb = q.unresolved_ambiguities.find(a => a.cause === 'duplicate_identity_different_price');
+  assert.ok(amb, JSON.stringify(q.candidates.map(row)));
+  assert.strictEqual(amb.candidates.length, 2);
 });
 
 console.log('EXTERNAL_CALC_REAL_WPP_LACRADOS_V0=PASS checks=' + n);

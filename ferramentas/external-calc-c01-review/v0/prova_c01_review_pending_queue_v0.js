@@ -39,11 +39,19 @@ function candidate() {
 
 (async () => {
   let captured = null;
+  let reasonUrl = null;
   const repository = createPostgresReviewCandidateRepository({
     supabaseUrl: URL,
     anonKey: ANON,
     accessToken: TOKEN,
     fetchImpl: async (url, init) => {
+      if (String(url).includes('/rest/v1/extcalc_review_candidate_reason?')) {
+        reasonUrl = String(url);
+        const c = candidate();
+        return new Response(JSON.stringify([{ analysis_id: c.analysis_id, offer_id: c.offer_id,
+          offer_revision: c.offer_revision, reasons: ['MATERIAL_AMBIGUITY_LINKED'],
+          ambiguity_causes: ['multi_price_unpaired'] }]), { status: 200, headers: { 'content-type': 'application/json' } });
+      }
       captured = { url, init };
       return new Response(JSON.stringify([
         { candidate_snapshot: candidate(), criado_em: '2026-09-22T18:00:00.000Z' }
@@ -63,6 +71,11 @@ function candidate() {
   assert.strictEqual(captured.init.headers.authorization, `Bearer ${TOKEN}`);
   assert.strictEqual(captured.init.headers.apikey, ANON);
   assert.deepStrictEqual(JSON.parse(captured.init.body), { p_limit: 25 });
+  // 05/12/2026: o motivo gravado ao lado vem junto, sem mexer no snapshot.
+  assert.ok(reasonUrl && reasonUrl.includes('analysis_id=in.'));
+  assert.deepStrictEqual(queue[0].review_reasons, {
+    reasons: ['MATERIAL_AMBIGUITY_LINKED'], ambiguity_causes: ['multi_price_unpaired']
+  });
 
   const sql = fs.readFileSync(
     path.join(
