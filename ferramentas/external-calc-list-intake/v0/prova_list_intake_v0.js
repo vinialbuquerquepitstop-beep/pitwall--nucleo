@@ -320,6 +320,22 @@ console.log('EXTERNAL_CALC_LIST_INTAKE_V0=PASS candidates='+parsed.queue.candida
   assert.strictEqual(dup(igual),1,'mesma grade e mesmo modelo com dois precos segue para a Revisao');
 }
 
+// Trava de entrada automatica (dono, 05/12/2026): iPhone sem capacidade e iPhone fora do catalogo
+// nunca viram custo direto.
+{
+  const sup='11111111-1111-4111-8111-111111111111';
+  const part=content=>partitionCandidates(buildQueue({filename:'trava.txt',mime_type:'text/plain',supplier_id:sup,content}).queue,
+    {supplierBindingAuthorized:true,supplierId:sup});
+  const semCap=part('📱 iPhone 14 Preto R$ 2.400');
+  assert.strictEqual(semCap.auto.length,0,'iPhone sem capacidade nao entra como custo');
+  assert.ok(semCap.review[0].assessment.reasons.includes('CAPACITY_MISSING'));
+  const fora=part('📱 iPhone 30 256GB Preto R$ 9.900');
+  assert.strictEqual(fora.auto.length,0,'iPhone fora do catalogo nao entra como custo');
+  assert.ok(fora.review[0].assessment.reasons.includes('MODEL_NOT_IN_CATALOG'));
+  const certo=part('📱 iPhone 14 128GB Preto R$ 2.400');
+  assert.strictEqual(certo.auto.length,1,'iPhone do catalogo com capacidade continua entrando direto');
+}
+
 require('./prova_scoped_price_boundaries_v2');
 
 require('./prova_captain_scoped_variants_v1');

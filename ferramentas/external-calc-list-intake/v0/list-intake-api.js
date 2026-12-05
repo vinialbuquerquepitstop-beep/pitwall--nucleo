@@ -410,7 +410,7 @@ function finalizeBundleIdentity(bundle){
    if(typeof rawModel==='string'&&rawModel.trim()){
      const normalizedModel=sanitizeModelLabel(rawModel);
      const modelTrace=(record.trace||[]).find(item=>item.field==='model');
-     const resolved=resolveEntityCandidate({
+     let resolved=resolveEntityCandidate({
        field:'model',
        value:normalizedModel,
        score:modelTrace?.score??0.97,
@@ -418,6 +418,16 @@ function finalizeBundleIdentity(bundle){
      },resolverField,index);
      const readGb=Number.isInteger(record.fields.capacity_gb)?record.fields.capacity_gb
        :Number.isInteger(record.fields.capacity_tb)&&record.fields.capacity_tb>0?record.fields.capacity_tb*1024:null;
+     // Modelo e capacidade em campos separados ("Produto «iPhone 14»; memória «128GB»"): o
+     // catalogo e por capacidade, entao tenta tambem "iPhone 14 128GB" (05/12/2026).
+     if(!(resolved&&resolved.entity_id)&&readGb){
+       const withCap=resolveEntityCandidate({field:'model',value:normalizedModel+' '+capacityText(readGb),
+         score:modelTrace?.score??0.97,evidence:{line_number:modelTrace?.sources?.[0]??null}},resolverField,index);
+       if(withCap&&withCap.entity_id&&withCap.attributes?.capacity_gb===readGb){
+         resolved=withCap;
+         resolved.value=withCap.attributes?.display_label||withCap.value;
+       }
+     }
      const fallback=fallbackModelIdentity(normalizedModel,readGb);
      record.fields.model=resolved&&resolved.entity_id
        ? {id:resolved.entity_id,label:resolved.value,attributes:resolved.attributes||{}}

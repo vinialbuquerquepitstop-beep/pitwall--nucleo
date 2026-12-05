@@ -76,6 +76,9 @@ function supplierSourceLabel(candidate){
 function hasCapacityToken(label){
   return /(?:\b\d{2,4}\s*GB\b|(?:\/|\b)[124]\s*TB\b|\b\d{1,3}\s*\/\s*\d{2,4}\s*GB\b|\b(?:iPhone\s+)?1[1-8](?:\s+(?:Pro\s+Max|Pro|Plus|Air))?\s+(?:64|128|256|512)\b)/i.test(String(label||''));
 }
+function requiresCapacity(label){
+  return /\b(?:iphone|ipad|macbook|imac|mac\s*(?:mini|studio|pro))\b/iu.test(String(label||''));
+}
 function hasExplicitCurrency(candidate){
   const priceTrace=(candidate?.trace||[]).find(item=>item?.field==='price');
   const priceLines=new Set((priceTrace?.sources||[]).filter(Number.isSafeInteger));
@@ -115,6 +118,9 @@ function evaluateAutoPromotion(candidate,context={}){
   if(!Number.isSafeInteger(offer.price?.amount_minor)||offer.price.amount_minor<=0||offer.price.currency!=='BRL')reasons.push('PRICE_INVALID');
   if(hasForeignCurrency(candidate))reasons.push('CURRENCY_FOREIGN');
   if(hasCapacityToken(offer.model?.label)&&!Number.isInteger(offer.capacity_gb))reasons.push('CAPACITY_EXPECTED_BUT_MISSING');
+  // Dono, 05/12/2026: "iPhone 14 Preto R$ 2.400" entrou como custo sem capacidade. Aparelho
+  // que tem armazenamento (iPhone, iPad, Mac) sem capacidade nao serve de custo: Revisao.
+  else if(requiresCapacity(offer.model?.label)&&!Number.isInteger(offer.capacity_gb))reasons.push('CAPACITY_MISSING');
 
   const trace=traceByField(candidate);
   const modelScore=trace.model?.score;
@@ -125,6 +131,12 @@ function evaluateAutoPromotion(candidate,context={}){
   if(Number.isInteger(offer.capacity_gb)&&(typeof capacityScore!=='number'||capacityScore<0.90))reasons.push('CAPACITY_CONFIDENCE_LOW');
 
   const modelRules=Array.isArray(trace.model?.rules)?trace.model.rules:[];
+  // Dono, 05/12/2026: "iPhone 30" entrou como custo. iPhone que nao casa com o catalogo (11 em
+  // diante, todas as capacidades) e erro de leitura ou modelo novo: Revisao. So iPhone: Mac,
+  // iPad e acessorios ainda nao tem catalogo e seguem como antes.
+  if(modelRules.includes('list_intake:fallback_model_id')&&/\biphone\b/iu.test(String(offer.model?.label||''))){
+    reasons.push('MODEL_NOT_IN_CATALOG');
+  }
   if(!modelRules.some(rule=>['direct_extraction','list_intake:canonical_model','list_intake:fallback_model_id','list_advisor:structured_output'].includes(rule))){
     reasons.push('MODEL_PROVENANCE_NOT_DIRECT');
   }
