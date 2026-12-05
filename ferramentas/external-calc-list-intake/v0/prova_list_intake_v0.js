@@ -80,6 +80,12 @@ for(const [nome,linhas,esperado] of [
   const q=buildQueue({filename:'ruido.txt',mime_type:'text/plain',content:['iPhone 16 128GB','Preto R$ 4.250','Lançamento 2025','Garantia 365 dias','Contato 21 99999-0000','Bateria 100%','Atualizado 05/12 14:30'].join('\n')}).queue;
   assert.deepStrictEqual(q.candidates.map(c=>c.interpreted_offer.price.amount_minor),[425000],'ruido nao vira preco');
 }
+// Mesmo aparelho, mesmo codigo, dentro ou fora do catalogo (16 x 16e nao se misturam).
+{
+  const q=buildQueue({filename:'id.txt',mime_type:'text/plain',content:['iPhone 16e 128GB','Branco R$ 3.100','','iPhone 16e 256gb','Preto R$ 3.400','','iPhone 16 128GB','Preto R$ 4.250','','iPhone 17 Pro Max 1TB','Azul R$ 10.300'].join('\n')}).queue;
+  assert.deepStrictEqual(q.candidates.map(c=>[c.interpreted_offer.model.label,c.interpreted_offer.model.id]),[
+    ['iPhone 16e','iphone_16e_128gb'],['iPhone 16e','iphone_16e_256gb'],['iPhone 16','iphone_16_128gb'],['iPhone 17 Pro Max','iphone_17_pro_max_1tb']]);
+}
 // Moeda estrangeira explicita continua indo para conferencia.
 for(const [linha,esperado] of [['💵 $ 4.321,00',true],['💵 US$ 900',true],['💵 R$ 4.321,00',false],['💵 4.321,00',false]]){
   const q=buildQueue({filename:'moeda.txt',mime_type:'text/plain',content:['iPhone 16 256GB','🎨 Preto',linha].join('\n')}).queue;
@@ -103,7 +109,9 @@ assert.strictEqual(parsed.queue.candidates.length,18,'lista REAL COMERCIO deve p
 const offers=parsed.queue.candidates.map(c=>c.interpreted_offer);
 assert.ok(offers.every(o=>o.model&&o.model.id&&o.model.label),'todo produto precisa de identidade');
 assert.ok(offers.every(o=>o.price&&o.price.amount_minor>0&&o.price.currency==='BRL'),'todo produto precisa de preco BRL');
-assert.ok(offers.some(o=>o.model.id==='iphone-17-pro-256'),'fallback deve preservar identidade do iPhone 17 Pro existente');
+// Dono, 05/12/2026: fora do catalogo, mesmo formato do catalogo (nome so do modelo, codigo modelo+capacidade).
+assert.ok(offers.some(o=>o.model.id==='iphone_17_pro_256gb'&&o.model.label==='iPhone 17 pro'),'fallback no formato do catalogo');
+assert.ok(offers.every(o=>!/-/.test(o.model.id)),'nenhum codigo de modelo no formato antigo com traco');
 const labels=offers.map(o=>String(o.model.label||'').toLocaleLowerCase('pt-BR'));
 const countLabel=(needle)=>labels.filter(label=>label.includes(needle.toLocaleLowerCase('pt-BR'))).length;
 assert.strictEqual(countLabel('PocoF8 Pro 5G 12/256GB'),2);
@@ -111,7 +119,9 @@ assert.strictEqual(countLabel('PocoF8 Pro 5G 12/512gb'),1);
 assert.strictEqual(countLabel('PocoF8 Ultra 5G 12/256gb'),1);
 assert.ok(offers.some(o=>o.model.label.includes('MacBook pro M5 14" 24/1tb')&&o.capacity_gb===1024));
 console.log('REAL_COMERCIO_MODELS='+JSON.stringify(offers.map(o=>({label:o.model.label,capacity_gb:o.capacity_gb,color:o.color,price:o.price.amount_minor}))));
-assert.strictEqual(countLabel('iPad Air 11 M4 128GB Wi-Fi'),3);
+// Capacidade fora do nome, no campo proprio (05/12/2026).
+assert.strictEqual(countLabel('iPad Air 11 M4 Wi-Fi'),3);
+assert.strictEqual(offers.filter(o=>o.model.id==='ipad_air_11_m4_wi_fi_128gb'&&o.capacity_gb===128).length,3);
 assert.strictEqual(countLabel('AirPods'),1);
 // Corpus ON CELL: a capacidade aparece sem GB na linha do modelo.
 // Se o valor da capacidade se perder na interpretação, nunca auto-promover.

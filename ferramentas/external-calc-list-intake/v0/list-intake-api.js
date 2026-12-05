@@ -346,6 +346,29 @@ function fallbackModelId(label){
  if(!slug)throw Object.assign(new Error('modelo sem identidade utilizavel'),{code:'LIST_INTAKE_MODEL_ID_INVALID'});
  return slug.slice(0,96);
 }
+// Identidade de modelo fora do catalogo no MESMO formato do catalogo (dono, 05/12/2026):
+// nome so com o modelo ("iPhone 16e") e codigo modelo+capacidade ("iphone_16e_256gb").
+// Antes saia "iPhone 16e 256gb" / "iphone-16e-256": o mesmo aparelho com dois codigos.
+// So tira do nome a capacidade que foi lida; se a capacidade nao foi lida, o nome fica
+// inteiro (e CAPACITY_EXPECTED_BUT_MISSING continua avisando).
+function capacityText(gb){return gb>=1024&&gb%1024===0?(gb/1024)+'tb':gb+'gb';}
+function stripCapacityFromLabel(label,gb){
+ if(!Number.isInteger(gb)||gb<=0)return label;
+ const tb=gb>=1024&&gb%1024===0?gb/1024:null;
+ const re=tb
+   ? new RegExp('(?:^|\\s)(?:'+tb+'\\s*tb|'+gb+'\\s*gb)(?![a-z0-9/])','giu')
+   : new RegExp('(?:^|\\s)'+gb+'(?:\\s*gb)?(?![a-z0-9/])','giu');
+ const out=String(label).replace(re,' ').replace(/\s+/g,' ').trim();
+ return out||label;
+}
+function fallbackModelIdentity(label,gb){
+ const base=stripCapacityFromLabel(label,gb);
+ const stripped=base!==label;
+ const slug=String(base).normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLocaleLowerCase('pt-BR')
+   .replace(/[^a-z0-9]+/g,'_').replace(/^_+|_+$/g,'').replace(/_+/g,'_');
+ if(!slug)return {id:fallbackModelId(label),label};
+ return {id:(stripped?slug+'_'+capacityText(gb):slug).slice(0,96),label:stripped?base:label};
+}
 function finalizeBundleIdentity(bundle){
  const index=buildKnowledgeIndex(knowledge);
  const resolverField={name:'model',resolver:{kind:'entity',entity_kind:'model',match:['alias','label']}};
@@ -360,9 +383,12 @@ function finalizeBundleIdentity(bundle){
        score:modelTrace?.score??0.97,
        evidence:{line_number:modelTrace?.sources?.[0]??null}
      },resolverField,index);
+     const readGb=Number.isInteger(record.fields.capacity_gb)?record.fields.capacity_gb
+       :Number.isInteger(record.fields.capacity_tb)&&record.fields.capacity_tb>0?record.fields.capacity_tb*1024:null;
+     const fallback=fallbackModelIdentity(normalizedModel,readGb);
      record.fields.model=resolved&&resolved.entity_id
        ? {id:resolved.entity_id,label:resolved.value,attributes:resolved.attributes||{}}
-       : {id:fallbackModelId(normalizedModel),label:normalizedModel,attributes:{identity_source:'supplier-list-fallback-v0'}};
+       : {id:fallback.id,label:fallback.label,attributes:{identity_source:'supplier-list-fallback-v1'}};
      if(!Number.isInteger(record.fields.capacity_gb)&&Number.isInteger(record.fields.model?.attributes?.capacity_gb)){
        record.fields.capacity_gb=record.fields.model.attributes.capacity_gb;
        record.trace.push({
