@@ -7,6 +7,7 @@ const { canonicalToRawDocument } = require('../../external-calc-universal-input/
 const { interpretResolved, buildKnowledgeIndex, resolveEntityCandidate } = require('../../interpreter-core/v1/core');
 const { mapBundleToC01ReviewQueue, offerIdentityFingerprint, offerValueFingerprint } = require('../../external-calc-c01/v1/c01-readonly-bridge');
 const { partitionCandidates } = require('./auto-promotion-authority');
+const { augmentWithAi } = require('./ai-fallback');
 const schema = require('./supplier-device-v0.schema.json');
 const knowledge = require('../../interpreter-core/v1/domains/apple-iphone-v0.knowledge.json');
 
@@ -85,7 +86,9 @@ const COLOR_EMOJI_ALIASES=[
  ['🔴','Vermelho'],['🩷','Rosa'],['💛','Gold'],['🌹','Rosa'],['🔘','Natural'],['🩶','Cinza'],
  // Coracoes como cor (lista CKB, 05/12/2026: "📲 14 128GB - 1.999🖤❤️🤍💜🩵").
  ['🖤','Preto'],['🤍','Branco'],['❤','Vermelho'],['💙','Azul'],['💜','Roxo'],['💚','Verde'],
- ['🧡','Laranja'],['🟠','Laranja']
+ ['🧡','Laranja'],['🟠','Laranja'],
+ // Quadrados como cor (lista campo-grande, 05/12/2026: "128g - 🟦⬛️ *1.600*").
+ ['🟦','Azul'],['⬛','Preto'],['⬜','Branco'],['🟥','Vermelho'],['🟩','Verde'],['🟨','Gold'],['🟪','Roxo'],['🟧','Laranja']
 ];
 
 function normalizeColorSearch(value){
@@ -372,6 +375,24 @@ function fallbackModelIdentity(label,gb){
  if(!slug)return {id:fallbackModelId(label),label};
  return {id:(stripped?slug+'_'+capacityText(gb):slug).slice(0,96),label:stripped?base:label};
 }
+// Modelo lido pela IA ("iPhone 12" + 128) no mesmo catalogo e formato das regras.
+function identifyModel(label,gb){
+ const index=buildKnowledgeIndex(knowledge);
+ const resolverField={name:'model',resolver:{kind:'entity',entity_kind:'model',match:['alias','label']}};
+ const base=sanitizeModelLabel(String(label??''));
+ const tries=[base];
+ if(Number.isInteger(gb)&&gb>0)tries.push(base+' '+capacityText(gb));
+ for(const value of tries){
+   const r=resolveEntityCandidate({field:'model',value,score:1,evidence:{line_number:null}},resolverField,index);
+   if(r&&r.entity_id&&(!Number.isInteger(gb)||!Number.isInteger(r.attributes?.capacity_gb)||r.attributes.capacity_gb===gb)){
+     return {canonical:true,model:{id:r.entity_id,label:r.attributes?.display_label||r.value,attributes:r.attributes||{}}};
+   }
+ }
+ const fb=fallbackModelIdentity(base,Number.isInteger(gb)?gb:null);
+ const id=Number.isInteger(gb)&&fb.label===base&&!/_(?:\d+gb|\d+tb)$/.test(fb.id)?fb.id+'_'+capacityText(gb):fb.id;
+ return {canonical:false,model:{id,label:fb.label,attributes:{identity_source:'supplier-list-ai-fallback-v0'}}};
+}
+function colorsFromText(text){return extractColorTokens(String(text??'').replace(/^[^\n]*?(?:iphone|📱|📲)/iu,' ')).map(t=>t.color);}
 function finalizeBundleIdentity(bundle){
  const index=buildKnowledgeIndex(knowledge);
  const resolverField={name:'model',resolver:{kind:'entity',entity_kind:'model',match:['alias','label']}};
@@ -839,6 +860,9 @@ async function processListIntakeCommand({env,token,rawCommand}={}){
  if(!token)throw Object.assign(new Error('autenticacao obrigatoria'),{code:'UNAUTHENTICATED',status:401});
  const command=normalizeBody(rawCommand);
  const built=buildQueue(command);
+ // IA na entrada quando as regras deixam linha com preco sem ler (05/12/2026).
+ await augmentWithAi(built,{env,token,command,helpers:{identifyModel,colorsFromText,offerIdentityFingerprint,offerValueFingerprint,rpc}});
+ const aiOut={ai:built.ai,unread_lines:(built.unread_lines||[]).slice(0,50)};
  if(command.mode==='preview'){
    if(command.batch_offset!==undefined||command.expected_content_hash||command.expected_source_id){
      throw Object.assign(new Error('preview nao aceita cursor de aplicacao'),{code:'LIST_INTAKE_INVALID'});
@@ -871,7 +895,7 @@ async function processListIntakeCommand({env,token,rawCommand}={}){
        for(const reason of entry.assessment.reasons)out[reason]=(out[reason]||0)+1;
        return out;
      },{}),idempotent:0,unresolved_ambiguities:built.queue.unresolved_ambiguities.length,
-     invalid_items:built.queue.invalid_items.length,warnings:built.queue.warnings
+     invalid_items:built.queue.invalid_items.length,warnings:built.queue.warnings,...aiOut
    };
  }
  if(command.mode==='apply'&&(!command.expected_content_hash||!command.expected_source_id)){
@@ -959,7 +983,8 @@ async function processListIntakeCommand({env,token,rawCommand}={}){
    idempotent,
    unresolved_ambiguities:built.queue.unresolved_ambiguities.length,
    invalid_items:built.queue.invalid_items.length,
-   warnings:built.queue.warnings
+   warnings:built.queue.warnings,
+   ...aiOut
  };
 }
 

@@ -257,7 +257,7 @@ function listAdvisorServerConfig(env) {
     // low acertou 88/94, igual ao Opus 5.5 high, por 45% do custo. Haiku 5.5 saiu instavel
     // (2-3 listas com JSON fora do contrato, ate uma lista de 65 ofertas perdida inteira).
     const model = envText(env, 'EXTCALC_LIST_ADVISOR_ANTHROPIC_MODEL') || 'claude-sonnet-5-5';
-    const promptVersion = envText(env, 'EXTCALC_LIST_ADVISOR_PROMPT_VERSION') || 'external-calc-list-advisor-prompt/anthropic-v0';
+    const promptVersion = envText(env, 'EXTCALC_LIST_ADVISOR_PROMPT_VERSION') || 'external-calc-list-advisor-prompt/anthropic-v1';
     return {
       provider,
       configured: Boolean(baseUrl && authToken && model),

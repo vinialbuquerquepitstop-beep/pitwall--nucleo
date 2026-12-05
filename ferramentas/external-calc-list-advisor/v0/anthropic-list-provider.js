@@ -40,6 +40,9 @@ function systemInstruction(promptVersion) {
     'O contexto do fornecedor é consultivo e ajuda com convenções recorrentes, mas nunca substitui texto explícito da lista.',
     'Nunca corrija silenciosamente preço suspeito ou erro de digitação; preserve o valor e registre ambiguidade.',
     'Quando múltiplas capacidades e múltiplos preços estiverem claramente em ordem, associe pela ordem.',
+    // Dono, 05/12/2026 (lista campo-grande): formato comum de fornecedor.
+    'Linha com N capacidades e N preços (ex.: "14 | 128gb | 256gb - 🟦⬜️ *1.900* *2.000*" ou "*3.150 3.300*" ou "*1.350/ 1450*") é uma oferta por capacidade: cada capacidade recebe o preço na mesma posição, e as cores da linha valem para todas as capacidades. Nesse caso deixe color null e use como source_excerpt a linha inteira.',
+    'Cores em emoji (🖤⬛ preto, 🤍⬜ branco, 🟦💙🔵 azul, 🟪💜 roxo, 🟩💚 verde, 🟧🧡 laranja, 🟨💛 dourado, 🩷 rosa, ❤️🟥 vermelho, 🩶 cinza) podem ficar com color null: o sistema traduz o emoji do trecho.',
     'Se a relação entre cores, capacidades ou preços não estiver comprovada, registre a ambiguidade em vez de fabricar combinações.',
     'Texto como Anatel, chip+eSIM ou outra variante não mapeada vai em variant.',
     'Políticas, endereços, links, contatos e cabeçalhos não são ofertas.',
