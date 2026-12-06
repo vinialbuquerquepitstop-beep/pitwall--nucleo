@@ -119,6 +119,21 @@ check('mensagem repetida ja com fornecedor responde o estado, sem nova pergunta'
   assert.ok(!r.body.fornecedores);
 });
 
+check('mesma lista reencaminhada (outro id): avisa que ja chegou; sem fornecedor pergunta de novo', async () => {
+  const quando = '2026-12-04T17:05:00Z';
+  let state = { calls: [], reply: () => ({ status: 200, body: { ok: true, idempotent: false, duplicada: true, recebido_em: quando, inbox_id: INBOX, estado: 'PRONTA', supplier_id: SUP, supplier_name: 'Alfa', suppliers: [] } }) };
+  let r = await call(MESSAGE_PATH, msg(), { state });
+  assert.strictEqual(r.body.status, 'PRONTA');
+  assert.strictEqual(r.body.duplicada, true);
+  assert.match(r.body.resposta, /já chegou em 04\/12 às 14:05 \(mesmo texto\), do Alfa\. Não registrei de novo\./);
+  assert.ok(!r.body.fornecedores);
+  state = { calls: [], reply: () => ({ status: 200, body: { ok: true, idempotent: false, duplicada: true, recebido_em: quando, inbox_id: INBOX, estado: 'AGUARDA_FORNECEDOR', suppliers: [{ supplier_id: SUP, name: 'Alfa' }] } }) };
+  r = await call(MESSAGE_PATH, msg(), { state });
+  assert.strictEqual(r.body.status, 'AGUARDA_FORNECEDOR');
+  assert.strictEqual(r.body.inbox_id, INBOX, 'a pergunta fecha a caixa que ja existe');
+  assert.match(r.body.resposta, /^Essa lista já chegou em 04\/12 às 14:05 e ainda está sem fornecedor\. .*Responda com o número:\n1\. Alfa/s);
+});
+
 check('sem configuracao responde 503 e nao chama a Edge; resposta de erro nao ecoa a lista', async () => {
   const state = { calls: [], reply: putOk };
   const api = createMessageIntakeApiV0({ env: { ...env, EXTCALC_MESSAGE_EDGE_SECRET: '' }, fetchImpl: edgeStub(state), now: () => NOW });

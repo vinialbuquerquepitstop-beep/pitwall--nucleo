@@ -18,7 +18,7 @@ declare
   grp text := '120363000000000001@g.us';
   fone_loja text := '+55 21 99999-0001';
   fone_dono text := '5521988880002';
-  j jsonb; j2 jsonb; inbox uuid; n int := 0; total int := 13; msg text;
+  j jsonb; j2 jsonb; inbox uuid; n int := 0; total int := 15; msg text;
 begin
   -- fixture: grupo ligado ao tenant C, dois remetentes (loja e pessoal) -> usuario dono C
   insert into public.extcalc_message_channel (tenant_id, canal, chat_id, rotulo)
@@ -44,6 +44,12 @@ begin
   j2 := public.extcalc_message_inbox_put_v0('whatsapp_waha', grp, fone_loja, 'wamid.1', 'texto', null, 'text/plain', 'iPhone 15 128 4.150');
   if (j2->>'inbox_id')::uuid <> inbox or not (j2->>'idempotent')::boolean then raise exception 'REPROVOU: 2 %', j2; end if;
   if (select count(*) from public.extcalc_message_inbox where channel_id = ch) <> 1 then raise exception 'REPROVOU: 2 duplicou'; end if;
+  n := n + 1;
+
+  -- 14 mesma lista reencaminhada (outro id, mesmo texto) volta para a mesma caixa (06/12/2026)
+  j2 := public.extcalc_message_inbox_put_v0('whatsapp_waha', grp, fone_dono, 'wamid.1b', 'texto', null, 'text/plain', 'iPhone 15 128 4.150');
+  if (j2->>'inbox_id')::uuid <> inbox or not (j2->>'duplicada')::boolean or (j2->>'idempotent')::boolean then raise exception 'REPROVOU: 14 %', j2; end if;
+  if (select count(*) from public.extcalc_message_inbox where channel_id = ch) <> 1 then raise exception 'REPROVOU: 14 abriu outra caixa'; end if;
   n := n + 1;
 
   -- 3 mesmo id com conteudo diferente e conflito
@@ -131,7 +137,9 @@ begin
   perform set_config('request.jwt.claims', jsonb_build_object('sub', u_c, 'role', 'authenticated')::text, true);
   perform set_config('request.jwt.claim.sub', u_c::text, true);
   set local role authenticated;
-  if (select count(*) from public.extcalc_message_inbox) <> 1 then raise exception 'REPROVOU: 12 dono C nao ve a caixa'; end if;
+  -- conta so a caixa desta prova: o tenant C local pode ter caixas de outros testes
+  if (select count(*) from public.extcalc_message_inbox where inbox_id = inbox) <> 1 then raise exception 'REPROVOU: 12 dono C nao ve a caixa'; end if;
+  if exists (select 1 from public.extcalc_message_inbox where tenant_id <> t_c) then raise exception 'REPROVOU: 12 dono C ve caixa de outra loja'; end if;
   reset role;
   n := n + 1;
 
@@ -139,6 +147,14 @@ begin
   if exists (select 1 from public.extcalc_review_candidate where tenant_id = t_c and criado_em > now() - interval '1 minute') then
     raise exception 'REPROVOU: 13 caixa gerou candidato C01';
   end if;
+  n := n + 1;
+
+  -- 15 lista DESCARTADA pode chegar de novo: mesmo texto abre caixa nova
+  perform set_config('request.jwt.claim.role', 'service_role', true);
+  perform set_config('request.jwt.claims', '{"role":"service_role"}', true);
+  update public.extcalc_message_inbox set estado = 'DESCARTADA' where inbox_id = inbox;
+  j2 := public.extcalc_message_inbox_put_v0('whatsapp_waha', grp, fone_loja, 'wamid.1c', 'texto', null, 'text/plain', 'iPhone 15 128 4.150');
+  if (j2->>'inbox_id')::uuid = inbox or (j2->>'duplicada')::boolean then raise exception 'REPROVOU: 15 %', j2; end if;
   n := n + 1;
 
   if n <> total then raise exception 'REPROVOU: executou % de %', n, total; end if;

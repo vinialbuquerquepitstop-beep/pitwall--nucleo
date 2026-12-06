@@ -104,6 +104,16 @@ function summarize(msg) {
   }
 }
 
+// "hoje às 14:05" / "em 03/12 às 09:10", no fuso do Brasil.
+function quandoTexto(iso) {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return 'antes';
+  const fmt = (o) => new Intl.DateTimeFormat('pt-BR', { timeZone: 'America/Sao_Paulo', ...o }).format(d);
+  const hoje = new Intl.DateTimeFormat('pt-BR', { timeZone: 'America/Sao_Paulo', day: '2-digit', month: '2-digit' }).format(new Date());
+  const dia = fmt({ day: '2-digit', month: '2-digit' });
+  return (dia === hoje ? 'hoje' : `em ${dia}`) + ' às ' + fmt({ hour: '2-digit', minute: '2-digit' });
+}
+
 function inboxLink(env, inboxId) {
   const base = typeof env.EXTCALC_INBOX_BASE_URL === 'string' ? env.EXTCALC_INBOX_BASE_URL.trim().replace(/\/+$/, '') : '';
   return base ? base + '/caixa?inbox=' + encodeURIComponent(inboxId) : null;
@@ -174,6 +184,13 @@ function createMessageIntakeApiV0({ env, fetchImpl, now } = {}) {
             tipo: msg.tipo, filename: msg.filename, mime_type: msg.mime_type, content: msg.content
           });
           const resumo = summarize(msg);
+          const quando = put.duplicada ? quandoTexto(put.recebido_em) : null;
+          if (put.duplicada && put.estado !== 'AGUARDA_FORNECEDOR') {
+            const link = inboxLink(env, put.inbox_id);
+            return out(200, { api_version: API_VERSION, status: put.estado, inbox_id: put.inbox_id, idempotente: true, duplicada: true, resumo, link,
+              resposta: `Essa lista já chegou ${quando} (mesmo texto)` + (put.supplier_name ? `, do ${put.supplier_name}` : '') +
+                '. Não registrei de novo.' + (link ? ` ${link}` : '') });
+          }
           if (put.estado !== 'AGUARDA_FORNECEDOR') {
             return out(200, { api_version: API_VERSION, status: put.estado, inbox_id: put.inbox_id, idempotente: true, resumo,
               link: inboxLink(env, put.inbox_id), resposta: 'Essa lista já foi registrada.' });
@@ -181,7 +198,8 @@ function createMessageIntakeApiV0({ env, fetchImpl, now } = {}) {
           const fornecedores = (Array.isArray(put.suppliers) ? put.suppliers : []).slice(0, MAX_SUPPLIERS_SHOWN)
             .map((s, i) => ({ n: i + 1, supplier_id: s.supplier_id, nome: s.name }));
           return out(200, { api_version: API_VERSION, status: 'AGUARDA_FORNECEDOR', inbox_id: put.inbox_id,
-            idempotente: put.idempotent === true, resumo, fornecedores, resposta: askSupplierText(resumo, fornecedores) });
+            idempotente: put.idempotent === true || put.duplicada === true, duplicada: put.duplicada === true, resumo, fornecedores,
+            resposta: (put.duplicada ? `Essa lista já chegou ${quando} e ainda está sem fornecedor. ` : '') + askSupplierText(resumo, fornecedores) });
         }
 
         if (!body || body.contrato !== CONTRACT) throw fail('CONTRACT_INVALID', 400);
