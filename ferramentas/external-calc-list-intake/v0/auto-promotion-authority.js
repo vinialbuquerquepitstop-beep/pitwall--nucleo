@@ -134,6 +134,8 @@ function evaluateAutoPromotion(candidate,context={}){
   // Dono, 05/12/2026: "iPhone 30" entrou como custo. iPhone que nao casa com o catalogo (11 em
   // diante, todas as capacidades) e erro de leitura ou modelo novo: Revisao. So iPhone: Mac,
   // iPad e acessorios ainda nao tem catalogo e seguem como antes.
+  // Texto ao lado do modelo que o leitor nao conhece: a pessoa diz se e variante ou nao.
+  if(offer.model?.attributes?.variantes?.nao_reconhecida)reasons.push('VARIANT_UNRECOGNIZED');
   if(modelRules.includes('list_intake:fallback_model_id')&&/\biphone\b/iu.test(String(offer.model?.label||''))){
     reasons.push('MODEL_NOT_IN_CATALOG');
   }

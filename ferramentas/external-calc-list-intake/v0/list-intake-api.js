@@ -214,8 +214,12 @@ function sanitizeModelLabel(value){
  // origem e cor ficam fora do nome, senao o modelo nao casa com o catalogo.
  label=label.replace(/(?:R\s*\$|💰|💵).*$/u,' ');
  label=label.replace(GRADE_PHRASE_RE,' ');
- label=label.replace(/🇺🇸|🇨🇳|🇧🇷|\b(?:american[oa]s?|chin[eê]s(?:a|es)?|china|naciona(?:l|is))\b/giu,' ');
+ label=label.replace(/🇺🇸|🇨🇳|🇧🇷|🇯🇵|🇭🇰|🇮🇳|\b(?:american[oa]s?|chin[eê]s(?:a|es)?|china|naciona(?:l|is)|japon[eê]s(?:a|es)?|hong\s*kong|indian[oa]s?)\b/giu,' ');
  label=label.replace(COLOR_WORD_RE,' ');
+ for(const re of VARIANT_STRIP_RES)label=label.replace(re,' ');
+ label=label.replace(/[A-Z0-9]{0,6}(?:LL|CH|J|ZP|ZA|HN|BR|BZ|AA|AE|TH|KH|QL|ZD|ZQ)\s*\/\s*A\b/gu,' ');
+ label=label.replace(/[📱📲🍎✅🚨]/gu,' ');
+ label=label.replace(/\(\s*[+&\/,.\-]*\s*\)/gu,' ');
  label=label.replace(/\*?\bA\b\*?/giu,' ');
  label=label.replace(/\b(?:CPO|LACRADOS?|SEMINOVOS?)\b/giu,' ');
  label=label.replace(/\(\s*(?:gold|dourado|amarelo)\s*\)/giu,' ');
@@ -428,9 +432,35 @@ function finalizeBundleIdentity(bundle){
          resolved.value=withCap.attributes?.display_label||withCap.value;
        }
      }
+     // Texto que sobra depois do modelo ("iPhone 16 Pro Max Vitrine Premium"): o modelo e o do
+     // catalogo e a sobra vira variante nao reconhecida, que vai para a Revisao (05/12/2026). A
+     // sobra nunca pode comecar por palavra de nome de modelo ("15 Pro Max" sem a capacidade
+     // certa nao vira "15 Pro" + "Max").
+     let residue=null;
+     if(!(resolved&&resolved.entity_id)){
+       const tokens=normalizedModel.split(/\s+/u).filter(Boolean);
+       for(let k=tokens.length-1;k>=2&&!residue;k--){
+         const rest=tokens.slice(k);
+         if(/^(?:pro|max|promax|plus|mini|e|air|ultra|pm|se|fold|\d+(?:gb|tb|g|t)?|gb|tb)$/iu.test(rest[0]))continue;
+         if(!rest.some(t=>/[a-zà-ú]{2,}/iu.test(t)))continue;
+         // Sobra com numero ou barra e outro modelo ("iPhone 15 / 16"), nao variante.
+         if(rest.some(t=>/[\d\/]/u.test(t)))continue;
+         const prefix=tokens.slice(0,k).join(' ');
+         for(const value of readGb?[prefix+' '+capacityText(readGb),prefix]:[prefix]){
+           const hit=resolveEntityCandidate({field:'model',value,score:modelTrace?.score??0.97,
+             evidence:{line_number:modelTrace?.sources?.[0]??null}},resolverField,index);
+           if(hit&&hit.entity_id&&(!readGb||!Number.isInteger(hit.attributes?.capacity_gb)||hit.attributes.capacity_gb===readGb)){
+             resolved=hit;
+             resolved.value=hit.attributes?.display_label||hit.value;
+             residue=rest.join(' ').slice(0,80);
+             break;
+           }
+         }
+       }
+     }
      const fallback=fallbackModelIdentity(normalizedModel,readGb);
      record.fields.model=resolved&&resolved.entity_id
-       ? {id:resolved.entity_id,label:resolved.value,attributes:resolved.attributes||{}}
+       ? {id:resolved.entity_id,label:resolved.value,attributes:{...(resolved.attributes||{}),...(residue?{variantes:{nao_reconhecida:residue}}:{})}}
        : {id:fallback.id,label:fallback.label,attributes:{identity_source:'supplier-list-fallback-v1'}};
      if(!Number.isInteger(record.fields.capacity_gb)&&Number.isInteger(record.fields.model?.attributes?.capacity_gb)){
        record.fields.capacity_gb=record.fields.model.attributes.capacity_gb;
@@ -609,8 +639,70 @@ function origemFromLines(lines){
    if(/🇺🇸|\bamerican[oa]s?\b|\busa\b/iu.test(line))found.add('Americano');
    if(/🇨🇳|\bchin[eê]s(?:a|es)?\b|\bchina\b/iu.test(line))found.add('Chinês');
    if(/🇧🇷|\bnaciona(?:l|is)\b/iu.test(line))found.add('Nacional');
+   if(/🇯🇵|\bjapon[eê]s(?:a|es)?\b|\bjap[aã]o\b/iu.test(line))found.add('Japonês');
+   if(/🇭🇰|\bhong\s*kong\b/iu.test(line))found.add('Hong Kong');
+   if(/🇮🇳|\bindian[oa]s?\b/iu.test(line))found.add('Indiano');
  }
  return found.size===1?[...found][0]:null;
+}
+// Variantes (dono, 05/12/2026: "toda variante identificada deve ser sinalizada. entenda padroes e
+// crie a variavel"). Padroes das listas reais e da skill calculadoras. Vao em
+// model.attributes.variantes, aparecem na previa e na Revisao e separam ofertas (como a grade).
+// Em cada campo vale a primeira regra que casar (Chip + eSIM antes de "eSIM").
+const VARIANT_RULES=[
+ ['sim','Chip + eSIM',/\bchip\s*(?:f[ií]sico\s*)?(?:\+|\be\b|&|\/)\s*e-?sim\b|\be-?sim\s*(?:\+|\be\b|&|\/)\s*chip\b/iu],
+ ['sim','Dual chip',/\bdual\s*(?:chip|sim)\b|\b2\s*chips\b/iu],
+ ['sim','Chip físico',/\bchip\s*f[ií]sico\b/iu],
+ ['sim','Só eSIM',/\be-?sim\b/iu],
+ ['conectividade','Wi-Fi + Cellular',/\bwi-?fi\s*\+\s*cell(?:ular)?\b|\bcellular\b/iu],
+ ['conectividade','Wi-Fi',/\bwi-?fi\b/iu],
+ ['estado','Swap',/\bswap\b/iu],
+ ['estado','Vitrine',/\bvitrine\b/iu],
+ ['estado','Caixa aberta',/\bcaixa\s+aberta\b/iu],
+ ['estado','Lacre rompido',/\blacre\s+rompido\b|\bdeslacrad[oa]\b/iu],
+ ['estado','Open box',/\bopen\s*box\b/iu],
+ ['estado','Mostruário',/\bmostru[aá]rio\b/iu],
+ ['estado','Sem selo',/\bsem\s+selo\b/iu],
+ ['estado','Assistência',/\bassist[eê]ncia\b/iu],
+ ['estado','Peça trocada',/\bpe[cç]as?\s+trocad[oa]s?\b/iu],
+ ['estado','Bateria trocada',/\bbateria\s+trocad[oa]\b/iu],
+ ['estado','Tela trocada',/\btela\s+trocad[oa]\b/iu],
+ ['estado','Face ID off',/\bface\s*id\s*(?:off|n[aã]o\s+funciona|inativo|desativado)\b/iu]
+];
+// Codigo de regiao do modelo ("MTP43LL/A"): diz de onde o aparelho e.
+const REGION_ORIGEM={LL:'Americano',CH:'Chinês',J:'Japonês',ZP:'Hong Kong',HN:'Indiano',BR:'Nacional',BZ:'Nacional'};
+const REGION_RE=/(?:\b|[0-9])(LL|CH|J|ZP|ZA|HN|BR|BZ|AA|AE|TH|KH|QL|ZD|ZQ)\s*\/\s*A\b/u;
+function variantesFromLines(lines){
+ const text=lines.map(l=>String(l??'')).join('\n');
+ const out={};
+ const estados=[];
+ for(const [campo,valor,re] of VARIANT_RULES){
+   if(!re.test(text))continue;
+   if(campo==='estado'){if(!estados.includes(valor))estados.push(valor);}
+   else if(!out[campo])out[campo]=valor;
+ }
+ if(estados.length)out.estado=estados.join(' · ');
+ const reg=text.match(REGION_RE);
+ if(reg)out.regiao=reg[1]+'/A';
+ return Object.keys(out).length?out:null;
+}
+const VARIANT_STRIP_RES=VARIANT_RULES.map(([, ,re])=>new RegExp(re.source,'giu'));
+function variantesOf(offer){
+ const v=offer?.model?.attributes?.variantes;
+ return v&&typeof v==='object'?v:{};
+}
+function mergeVariantes(c,found,{onlyMissing=false}={}){
+ if(!found)return false;
+ const model=c.interpreted_offer.model||{};
+ const now=variantesOf(c.interpreted_offer);
+ const next={...now};
+ for(const [k,v] of Object.entries(found)){
+   if(onlyMissing&&next[k])continue;
+   next[k]=v;
+ }
+ if(JSON.stringify(next)===JSON.stringify(now))return false;
+ c.interpreted_offer.model={...model,attributes:{...(model.attributes||{}),variantes:next}};
+ return true;
 }
 // Titulo de secao ("⬇️ SEMINOVOS GRADE AB 🇺🇸"): sem preco, sem capacidade, com letra, e com
 // marca de titulo (seta, tudo em maiuscula ou palavra de secao).
@@ -760,7 +852,7 @@ function applySupplierListLayoutRules(queue,canonical){
  const sortedModelLines=[...modelLines].filter(Number.isSafeInteger).sort((a,b)=>a-b);
  const maxLine=Math.max(0,...rawByLine.keys());
  for(const c of candidates){
-   if(/^(?:lacrado|novo|cpo)/iu.test(String(c.interpreted_offer.condition??'')))continue;
+   const lacrado=/^(?:lacrado|novo|cpo)/iu.test(String(c.interpreted_offer.condition??''));
    const fs=c.review_evidence?.field_sources||{};
    const own=(fs.model||[])[0];
    if(!Number.isSafeInteger(own))continue;
@@ -774,7 +866,21 @@ function applySupplierListLayoutRules(queue,canonical){
      if(line>own&&isSectionHeader(rawByLine.get(line))&&!modelLines.has(line))break;
      if(rawByLine.has(line)&&!otherColor.has(line))lines.push(String(rawByLine.get(line)));
    }
-   const details=seminovoDetails(lines);
+   // Variantes valem para todo aparelho, lacrado inclusive.
+   const vars=variantesFromLines(lines);
+   if(mergeVariantes(c,vars))touched.add(c);
+   const origemRegiao=vars?.regiao?REGION_ORIGEM[vars.regiao.split('/')[0]]??null:null;
+   if(lacrado){
+     const origem=origemFromLines(lines)||origemRegiao;
+     if(origem&&!c.interpreted_offer.model?.attributes?.origem){
+       const model=c.interpreted_offer.model||{};
+       c.interpreted_offer.model={...model,attributes:{...(model.attributes||{}),origem}};
+       touched.add(c);
+     }
+     continue;
+   }
+   let details=seminovoDetails(lines);
+   if(origemRegiao&&!(details&&details.origem))details={...(details||{}),origem:origemRegiao};
    if(!details)continue;
    const model=c.interpreted_offer.model||{};
    c.interpreted_offer.model={...model,attributes:{...(model.attributes||{}),seminovo:details}};
@@ -818,6 +924,9 @@ function inheritSectionGradeOrigin(candidates,rawByLine){
    const now=gradeOrigemOf(c.interpreted_offer);
    const grade=!lacrado&&!now.grade?gradeFromText(group.join('\n')):null;
    const origem=!now.origem?origemFromLines(group):null;
+   // Variante do titulo ("IPHONES ESIM", "SWAP (VITRINE)") vale para a secao, sem passar por cima
+   // da variante da propria oferta.
+   if(mergeVariantes(c,variantesFromLines(group),{onlyMissing:true}))touched.push(c);
    if(!grade&&!origem)continue;
    const model=c.interpreted_offer.model||{};
    const attrs={...(model.attributes||{})};
@@ -828,7 +937,7 @@ function inheritSectionGradeOrigin(candidates,rawByLine){
    if(tr)tr.rules=[...new Set([...(tr.rules||[]),'list_intake:section_grade_origin'])];
    touched.push(c);
  }
- return touched;
+ return [...new Set(touched)];
 }
 function flagDuplicateIdentity(queue,rawByLine){
  const candidates=queue.candidates||[];
@@ -841,7 +950,8 @@ function flagDuplicateIdentity(queue,rawByLine){
  const byIdentity=new Map();
  for(const c of candidates){
    const go=gradeOrigemOf(c.interpreted_offer);
-   const k=JSON.stringify([c.offer_identity_fingerprint,go.grade,go.origem]);
+   const vs=variantesOf(c.interpreted_offer);
+   const k=JSON.stringify([c.offer_identity_fingerprint,go.grade,go.origem,Object.keys(vs).sort().map(key=>[key,vs[key]])]);
    if(!byIdentity.has(k))byIdentity.set(k,[]);
    byIdentity.get(k).push(c);
  }
@@ -968,6 +1078,7 @@ function applyGradeOrigemAfterAi(built){
  const touched=new Set();
  for(const c of candidates){
    if(!/ai-fallback/u.test(String(c.interpretation_engine_version??'')))continue;
+   if(mergeVariantes(c,variantesFromLines((c.review_evidence?.source_lines||[]).map(l=>String(l?.raw??'')))))touched.add(c);
    if(/^(?:lacrado|novo|cpo)/iu.test(String(c.interpreted_offer.condition??'')))continue;
    if(c.interpreted_offer.model?.attributes?.seminovo)continue;
    const details=seminovoDetails((c.review_evidence?.source_lines||[]).map(l=>String(l?.raw??'')));
@@ -1011,6 +1122,7 @@ async function processListIntakeCommand({env,token,rawCommand}={}){
        color:item.candidate.interpreted_offer?.color||null,
        grade:gradeOrigemOf(item.candidate.interpreted_offer).grade,
        origem:gradeOrigemOf(item.candidate.interpreted_offer).origem,
+       variantes:Object.keys(variantesOf(item.candidate.interpreted_offer)).length?variantesOf(item.candidate.interpreted_offer):null,
        price:item.candidate.interpreted_offer?.price||null,
        reasons:item.assessment.reasons,
        ambiguity_causes:entry.ambiguity_causes||item.ambiguity_causes||[]

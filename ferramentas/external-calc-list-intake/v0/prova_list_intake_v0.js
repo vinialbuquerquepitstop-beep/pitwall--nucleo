@@ -147,8 +147,10 @@ assert.strictEqual(countLabel('PocoF8 Ultra 5G 12/256gb'),1);
 assert.ok(offers.some(o=>o.model.label.includes('MacBook pro M5 14" 24/1tb')&&o.capacity_gb===1024));
 console.log('REAL_COMERCIO_MODELS='+JSON.stringify(offers.map(o=>({label:o.model.label,capacity_gb:o.capacity_gb,color:o.color,price:o.price.amount_minor}))));
 // Capacidade fora do nome, no campo proprio (05/12/2026).
-assert.strictEqual(countLabel('iPad Air 11 M4 Wi-Fi'),3);
-assert.strictEqual(offers.filter(o=>o.model.id==='ipad_air_11_m4_wi_fi_128gb'&&o.capacity_gb===128).length,3);
+// Wi-Fi sai do nome e vira variante de conectividade (05/12/2026).
+assert.strictEqual(countLabel('iPad Air 11 M4'),3);
+assert.strictEqual(offers.filter(o=>o.model.id==='ipad_air_11_m4_128gb'&&o.capacity_gb===128
+  &&o.model.attributes?.variantes?.conectividade==='Wi-Fi').length,3);
 assert.strictEqual(countLabel('AirPods'),1);
 // Corpus ON CELL: a capacidade aparece sem GB na linha do modelo.
 // Se o valor da capacidade se perder na interpretação, nunca auto-promover.
@@ -334,6 +336,27 @@ console.log('EXTERNAL_CALC_LIST_INTAKE_V0=PASS candidates='+parsed.queue.candida
   assert.ok(fora.review[0].assessment.reasons.includes('MODEL_NOT_IN_CATALOG'));
   const certo=part('📱 iPhone 14 128GB Preto R$ 2.400');
   assert.strictEqual(certo.auto.length,1,'iPhone do catalogo com capacidade continua entrando direto');
+}
+
+// Variantes (dono, 05/12/2026): "toda variante identificada deve ser sinalizada".
+{
+  const sup='11111111-1111-4111-8111-111111111111';
+  const run=content=>{const b=buildQueue({filename:'var.txt',mime_type:'text/plain',supplier_id:sup,content});
+    return {b,p:partitionCandidates(b.queue,{supplierBindingAuthorized:true,supplierId:sup})};};
+  const vs=c=>c.interpreted_offer.model.attributes?.variantes||{};
+  const sim=run(['LISTA LACRADOS','📱iPhone 15 128gb (chip+Esim) Lacrado','💈Preto','💵 R$ 4.100,00','📱iPhone 15 128gb eSIM Lacrado','💈Preto','💵 R$ 3.900,00'].join('\n'));
+  assert.deepStrictEqual(sim.b.queue.candidates.map(c=>[c.interpreted_offer.model.id,vs(c).sim]),[['iphone_15_128gb','Chip + eSIM'],['iphone_15_128gb','Só eSIM']]);
+  assert.strictEqual(sim.p.auto.length,2,'variante conhecida entra direto, sinalizada');
+  assert.strictEqual(sim.b.queue.unresolved_ambiguities.filter(a=>a.cause==='duplicate_identity_different_price').length,0,'variante separa a oferta');
+  const reg=run('📱 iPhone 16 Pro 256GB MYMJ3LL/A Preto Lacrado R$ 6.900');
+  assert.strictEqual(vs(reg.b.queue.candidates[0]).regiao,'LL/A');
+  assert.strictEqual(reg.b.queue.candidates[0].interpreted_offer.model.attributes.origem,'Americano');
+  const swap=run(['🚨SWAP GRADE A / IPHONE STOCK (VITRINE)','📱 iPhone 14 128GB Preto R$ 2.300'].join('\n'));
+  assert.strictEqual(vs(swap.b.queue.candidates[0]).estado,'Swap · Vitrine','variante do titulo da secao');
+  const desconhecido=run('📱 iPhone 16 Pro Max 256GB Premium Preto Lacrado R$ 7.900');
+  assert.strictEqual(desconhecido.b.queue.candidates[0].interpreted_offer.model.id,'iphone_16_pro_max_256gb');
+  assert.strictEqual(vs(desconhecido.b.queue.candidates[0]).nao_reconhecida,'Premium');
+  assert.ok(desconhecido.p.review[0].assessment.reasons.includes('VARIANT_UNRECOGNIZED'),'texto desconhecido vai para a Revisao');
 }
 
 require('./prova_scoped_price_boundaries_v2');
