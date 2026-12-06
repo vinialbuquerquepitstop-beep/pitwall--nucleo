@@ -1,0 +1,25 @@
+// External Calc como produto proprio (dono, 06/12/2026): Worker separado do Pit Wall
+// (flat-resonance-09ba nao muda), banco do produto mfsshvckclnmftpaprxk (external-calc-staging).
+// Segredos NUNCA aqui: wrangler secret put (SUPABASE_ANON_KEY, EXTCALC_MESSAGE_INTAKE_SECRET,
+// EXTCALC_MESSAGE_EDGE_SECRET, EXTCALC_REVIEW_PERSIST_SECRET, ANTHROPIC_AUTH_TOKEN, ANTHROPIC_BASE_URL).
+{
+  "name": "external-calc",
+  "main": "./worker/external-calc-worker.mjs",
+  "compatibility_date": "2026-07-08",
+  "compatibility_flags": [
+    "nodejs_compat"
+  ],
+  "workers_dev": true,
+  "vars": {
+    "SUPABASE_URL": "https://mfsshvckclnmftpaprxk.supabase.co",
+    "UPGRADE_PUBLIC_ENABLED": "false",
+    "UPGRADE_DB_PROBE_ENABLED": "false",
+    "EXTCALC_CALCULATION_CATEGORY": "iPhone",
+    "EXTCALC_RESEARCH_PROFILE_JSON": "{\"profile_id\":\"external-calc-research-prod-v1\",\"profile_version\":\"1\",\"required_match_fields\":[\"model_id\",\"capacity_gb\",\"condition\",\"color\"],\"min_evidence_confidence\":0.9,\"max_age_seconds\":604800}",
+    "EXTCALC_INDICATOR_PROFILE_JSON": "{\"profile_id\":\"external-calc-indicator-prod-v1\",\"profile_version\":\"1\",\"min_evidence_count\":3,\"cheap_at_or_below_percent\":-5,\"expensive_at_or_above_percent\":5}",
+    "EXTCALC_ADVISOR_PROMPT_VERSION": "advisor-prompt/prod-v1",
+    "EXTCALC_ALLOWED_ORIGINS": "https://external-calc.vercel.app",
+    "EXTCALC_INBOX_BASE_URL": "https://external-calc.vercel.app",
+    "EXTCALC_LIST_ADVISOR_PROVIDER": "anthropic"
+  }
+}
