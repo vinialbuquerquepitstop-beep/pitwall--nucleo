@@ -15,7 +15,8 @@ declare
   fone text := '5521900000001';
   sig text := 'public.extcalc_message_supplier_create_v0(text, text, text, uuid, text, text, text, text, boolean)';
   inbox1 uuid; inbox2 uuid; inbox3 uuid; inbox4 uuid; sup_outro uuid;
-  j jsonb; msg text; n int := 0; total int := 11; qtd int; qtd2 int; est text; sup uuid;
+  t_x uuid := '10000000-0000-4000-8000-000000000001'; u_x uuid := '678d869e-8abf-4702-afff-d3b980ad1e24'; inbox_x uuid;
+  j jsonb; msg text; n int := 0; total int := 13; qtd int; qtd2 int; est text; sup uuid;
 begin
   insert into public.extcalc_supplier (tenant_id, name, created_by) values (t_c, 'Prova Outro', u_c) returning supplier_id into sup_outro;
   for i in 1..4 loop
@@ -117,6 +118,26 @@ begin
   if has_function_privilege('anon', sig, 'execute') or has_function_privilege('authenticated', sig, 'execute')
      or not has_function_privilege('service_role', sig, 'execute') then
     raise exception 'REPROVOU: 11 acl'; end if;
+  n := n + 1;
+
+  -- 12 caixa de outra loja (outro canal): nao existe para este grupo
+  insert into public.extcalc_message_channel (tenant_id, canal, chat_id) values (t_x, 'whatsapp_waha', '120363999000000777@g.us');
+  insert into public.extcalc_message_inbox (tenant_id, channel_id, sender_user_id, message_id, tipo, mime_type, content, content_hash)
+  select t_x, c.channel_id, u_x, 'prova-novo-x', 'texto', 'text/plain', 'iPhone 15 128GB Azul 3500 x', repeat('e', 64)
+  from public.extcalc_message_channel c where c.chat_id = '120363999000000777@g.us' returning inbox_id into inbox_x;
+  begin
+    perform public.extcalc_message_supplier_create_v0('whatsapp_waha', grupo, fone, inbox_x, 'Maria Phones', 'Tijuca', null, '21 98888-0000', false);
+    raise exception 'REPROVOU: 12 caixa de outra loja aceita';
+  exception when others then get stacked diagnostics msg = message_text;
+    if msg <> 'EXTCALC_MSG_INBOX_NOT_FOUND' then raise exception 'REPROVOU: 12 %', msg; end if; end;
+  n := n + 1;
+
+  -- 13 fornecedor de outra loja com o mesmo nome nao e candidato: cria normalmente aqui
+  insert into public.extcalc_supplier (tenant_id, name, created_by) values (t_x, 'Maria Phones', u_x);
+  j := public.extcalc_message_supplier_create_v0('whatsapp_waha', grupo, fone, inbox4, 'Maria Phones', 'Tijuca', null, '21 98888-0000', false);
+  if j->>'estado' <> 'PRONTA' then raise exception 'REPROVOU: 13 %', j; end if;
+  if not exists (select 1 from public.extcalc_supplier s where s.supplier_id = (j->>'supplier_id')::uuid and s.tenant_id = t_c) then
+    raise exception 'REPROVOU: 13 tenant errado'; end if;
   n := n + 1;
 
   raise notice 'PASSOU: %/%', n, total;
