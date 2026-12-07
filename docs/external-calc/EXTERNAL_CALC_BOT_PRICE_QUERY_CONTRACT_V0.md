@@ -89,6 +89,8 @@ Corpo:
 
 `modelo` e obrigatorio; o resto e opcional. Normalizacao no lado da calc, com a mesma funcao do catalogo (`privado.calc_norm()`, regra da D18: padrao e texto na mesma normalizacao).
 
+> **Implementado (07/12/2026, item 4.2):** `privado.calc_norm()` nao existe no banco da External Calc (vive nas migrations da calc antiga do Pit Wall). A consulta usa `privado.extcalc_price_item_part_norm_v0()`: minusculas, sem acento e **sem nada que nao seja letra ou numero** (entao "iPhone15" casa com "iPhone 15"). A regra da D18 segue cumprida: a chave gravada na publicacao (`item_key`, coluna gerada) e a consulta passam pela MESMA funcao. O aviso tambem mudou: o texto acima ja e o atual (comportamento A do bot: primeira pessoa, sem falar em vendedor). O Worker confere a forma da resposta antes de entregar ao bot: preco so sai em `PRECO_PUBLICADO` completo (valor com `texto`, `valido_ate` e `aviso_obrigatorio`); nos outros status o campo `preco` e descartado; `AMBIGUO` leva so `rotulo`; forma desconhecida vira `503`.
+
 Resposta 200, sempre com `status`:
 
 ```json
@@ -107,7 +109,7 @@ Resposta 200, sempre com `status`:
       { "vezes": 12, "parcela": { "amount_minor": 49100, "texto": "R$ 491,00" }, "total": { "amount_minor": 589200, "texto": "R$ 5.892,00" }, "com_juros": true }
     ],
     "valido_ate": "2026-12-04T21:00:00-03:00",
-    "aviso_obrigatorio": "Valor sujeito a disponibilidade. Confirmo com o vendedor antes de fechar."
+    "aviso_obrigatorio": "Valor sujeito a disponibilidade; confirmo antes de fechar."
   }
 }
 ```

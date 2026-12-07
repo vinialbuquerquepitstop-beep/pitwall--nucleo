@@ -61,6 +61,34 @@ function normalizeConsulta(c) {
   return outC;
 }
 
+// Item 4.2: o Worker confere a forma da resposta antes de entregar ao bot. Preco so sai em
+// PRECO_PUBLICADO completo (valor com texto pronto, validade e aviso obrigatorio); nos outros status
+// o campo preco e descartado; AMBIGUO leva so rotulos. Forma desconhecida = 503 (o bot passa ao vendedor).
+const QUOTE_RESPONSE_CONTRACT = 'external-calc.price_quote.v0';
+const STATUSES = new Set(['PRECO_PUBLICADO', 'AMBIGUO', 'SEM_PRECO_PUBLICADO', 'VENCIDO', 'NAO_ENCONTRADO']);
+const isText = (v) => typeof v === 'string' && v.trim().length > 0;
+const isMoney = (m) => !!m && Number.isSafeInteger(m.amount_minor) && m.amount_minor >= 0 && isText(m.texto);
+
+function shapeQuote(data) {
+  if (!data || data.contrato !== QUOTE_RESPONSE_CONTRACT || !STATUSES.has(data.status)) throw fail('QUOTE_INVALID', 503);
+  const base = { contrato: data.contrato, status: data.status, consultado_em: data.consultado_em ?? null };
+  if (data.status === 'PRECO_PUBLICADO') {
+    const p = data.preco;
+    const ok = p && isText(p.publicacao_id) && p.item && isText(p.item.rotulo) && p.moeda === 'BRL'
+      && isMoney(p.a_vista) && isMoney(p.entrada) && Array.isArray(p.parcelado)
+      && p.parcelado.every((x) => x && Number.isInteger(x.vezes) && x.vezes >= 1 && isMoney(x.parcela) && isMoney(x.total) && typeof x.com_juros === 'boolean')
+      && isText(p.valido_ate) && isText(p.aviso_obrigatorio);
+    if (!ok) throw fail('QUOTE_INVALID', 503);
+    return { ...base, preco: p };
+  }
+  if (data.status === 'AMBIGUO') {
+    const opcoes = Array.isArray(data.opcoes) ? data.opcoes.filter((o) => o && isText(o.rotulo)).map((o) => ({ rotulo: o.rotulo })) : [];
+    if (opcoes.length < 2) throw fail('QUOTE_INVALID', 503);
+    return { ...base, opcoes };
+  }
+  return base;
+}
+
 function createBotPriceApiV0({ env, fetchImpl, now } = {}) {
   if (!env) throw new Error('env obrigatorio');
   const doFetch = fetchImpl || globalThis.fetch;
@@ -117,7 +145,7 @@ function createBotPriceApiV0({ env, fetchImpl, now } = {}) {
           }
           if (typeof body.request_id !== 'string' || !UUID.test(body.request_id)) throw fail('REQUEST_ID_INVALID', 400);
           const consulta = normalizeConsulta(body.consulta);
-          const data = await edge({ action: 'quote', tenant_id: tenant, consulta });
+          const data = shapeQuote(await edge({ action: 'quote', tenant_id: tenant, consulta }));
           return out(200, { api_version: API_VERSION, request_id: body.request_id, ...data });
         }
 
@@ -136,4 +164,4 @@ function createBotPriceApiV0({ env, fetchImpl, now } = {}) {
   };
 }
 
-module.exports = { QUOTE_PATH, AVAILABILITY_PATH, QUOTE_CONTRACT, AVAILABILITY_CONTRACT, API_VERSION, createBotPriceApiV0 };
+module.exports = { QUOTE_PATH, AVAILABILITY_PATH, QUOTE_CONTRACT, AVAILABILITY_CONTRACT, API_VERSION, createBotPriceApiV0, shapeQuote };

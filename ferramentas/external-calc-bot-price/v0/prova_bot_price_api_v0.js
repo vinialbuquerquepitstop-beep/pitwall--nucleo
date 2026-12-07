@@ -15,7 +15,10 @@ const env = {
 };
 
 let calls = [];
-let edgeReply = { status: 200, body: { contrato: 'external-calc.price_quote.v0', status: 'PRECO_PUBLICADO', preco: { a_vista: { amount_minor: 1, texto: 'R$ 0,01' } } } };
+const M = (v) => ({ amount_minor: v, texto: 'R$ ' + (v / 100).toFixed(2) });
+let edgeReply = { status: 200, body: { contrato: 'external-calc.price_quote.v0', status: 'PRECO_PUBLICADO', consultado_em: '2026-12-07T15:00:00Z',
+  preco: { publicacao_id: 'p0', item: { rotulo: 'iPhone 15 128GB lacrado' }, moeda: 'BRL', a_vista: M(1), entrada: M(0), parcelado: [],
+    valido_ate: '2026-12-11T12:00:00-03:00', aviso_obrigatorio: 'Valor sujeito a disponibilidade; confirmo antes de fechar.' } } };
 async function fakeFetch(url, init) {
   calls.push({ url, init, body: JSON.parse(init.body) });
   if (edgeReply === 'down') throw new Error('rede');
@@ -131,5 +134,45 @@ const ok = (label) => { n += 1; console.log('ok', n, label); };
   assert.equal(res.status, 405);
   ok('GET 405');
 
-  console.log(`PASSOU: ${n}/15`);
+  // ---- 4.2: o Worker confere a forma da resposta antes de entregar ao bot ----
+  const precoOk = { publicacao_id: 'p1', item: { rotulo: 'iPhone 15 128GB lacrado' }, moeda: 'BRL',
+    a_vista: { amount_minor: 489900, texto: 'R$ 4.899,00' }, entrada: { amount_minor: 0, texto: 'R$ 0,00' },
+    parcelado: [{ vezes: 12, parcela: { amount_minor: 49100, texto: 'R$ 491,00' }, total: { amount_minor: 589200, texto: 'R$ 5.892,00' }, com_juros: true }],
+    valido_ate: '2026-12-11T12:00:00-03:00', aviso_obrigatorio: 'Valor sujeito a disponibilidade; confirmo antes de fechar.' };
+  const base = { contrato: 'external-calc.price_quote.v0', consultado_em: '2026-12-07T15:00:00Z' };
+  const quote = async (body) => { edgeReply = { status: 200, body }; const r = await api.handle(await signed(QUOTE_PATH, quoteBody())); return { r, b: await r.json() }; };
+
+  let q = await quote({ ...base, status: 'PRECO_PUBLICADO', preco: precoOk });
+  assert.equal(q.r.status, 200); assert.equal(q.b.preco.a_vista.texto, 'R$ 4.899,00'); assert.equal(q.b.preco.aviso_obrigatorio, precoOk.aviso_obrigatorio);
+  assert.equal(q.b.contrato, 'external-calc.price_quote.v0'); assert.equal(q.b.request_id, quoteBody().request_id);
+  ok('PRECO_PUBLICADO completo passa com texto e aviso');
+
+  for (const falta of ['aviso_obrigatorio', 'valido_ate', 'a_vista']) {
+    const { [falta]: _x, ...semCampo } = precoOk;
+    q = await quote({ ...base, status: 'PRECO_PUBLICADO', preco: semCampo });
+    assert.equal(q.r.status, 503, falta); assert.equal(q.b.preco, undefined); assert.equal(q.b.error.code, 'QUOTE_INVALID');
+  }
+  q = await quote({ ...base, status: 'PRECO_PUBLICADO', preco: { ...precoOk, a_vista: { amount_minor: 489900 } } });
+  assert.equal(q.r.status, 503);
+  ok('PRECO_PUBLICADO sem aviso, validade ou texto do valor: 503, nada de preco ao bot');
+
+  for (const st of ['VENCIDO', 'SEM_PRECO_PUBLICADO', 'NAO_ENCONTRADO']) {
+    q = await quote({ ...base, status: st, preco: precoOk });
+    assert.equal(q.r.status, 200); assert.equal(q.b.status, st); assert.equal(q.b.preco, undefined, st);
+  }
+  ok('VENCIDO / SEM_PRECO / NAO_ENCONTRADO nunca levam preco');
+
+  q = await quote({ ...base, status: 'AMBIGUO', opcoes: [{ rotulo: 'iPhone 15 128GB Azul lacrado', preco: precoOk }, { rotulo: 'iPhone 15 128GB Preto lacrado' }] });
+  assert.equal(q.r.status, 200); assert.deepEqual(q.b.opcoes, [{ rotulo: 'iPhone 15 128GB Azul lacrado' }, { rotulo: 'iPhone 15 128GB Preto lacrado' }]);
+  q = await quote({ ...base, status: 'AMBIGUO', opcoes: [] });
+  assert.equal(q.r.status, 503);
+  ok('AMBIGUO so com rotulos; sem opcoes e 503');
+
+  q = await quote({ ...base, status: 'QUALQUER' });
+  assert.equal(q.r.status, 503);
+  q = await quote({ contrato: 'outro', status: 'NAO_ENCONTRADO' });
+  assert.equal(q.r.status, 503);
+  ok('status ou contrato desconhecido: 503');
+
+  console.log(`PASSOU: ${n}/20`);
 })().catch((e) => { console.error('REPROVOU:', e); process.exit(1); });
