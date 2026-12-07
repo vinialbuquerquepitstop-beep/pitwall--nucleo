@@ -60,7 +60,7 @@ create table if not exists public.extcalc_price_publication (
   estado text not null default 'ATIVA' check (estado in ('ATIVA', 'SUBSTITUIDA', 'REVOGADA')),
   encerrada_em timestamptz,
   encerrada_por uuid references public.app_usuario(id),
-  substituida_por uuid references public.extcalc_price_publication(publicacao_id),
+  substituida_por uuid references public.extcalc_price_publication(publicacao_id) deferrable initially deferred,
   constraint extcalc_price_publication_offer_fk
     foreign key (tenant_id, analysis_id, offer_id, offer_revision)
     references public.extcalc_offer_revision (tenant_id, analysis_id, offer_id, offer_revision),
