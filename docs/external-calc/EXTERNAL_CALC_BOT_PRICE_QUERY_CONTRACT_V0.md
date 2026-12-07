@@ -190,3 +190,13 @@ Opcoes para "disponivel hoje":
 Forma na resposta (vale para A ou B), rota irma somente leitura, mesma credencial e assinatura da secao 5:
 `POST {EXTCALC_BASE}/api/external-calc/v0/bot/availability` -> `{ "contrato": "external-calc.availability.v0", "dia": "2026-12-07", "itens": [ { "rotulo", "modelo", "capacidade", "cor", "condicao", "com_preco": true } ] }`.
 Sem preco no corpo (preco so pela `price-quote`). O bot so filtra sugestoes por essa lista e continua dizendo "confirmo a disponibilidade" (o `aviso_obrigatorio` nao muda).
+
+## 13. Emenda 07/12/2026: o que vai para o CRM (Pitwall V2) em cada cotacao
+
+A ligacao cotacao -> lead acontece **so no lado do bot**: a calc continua sem receber dado de cliente (secao 3). O bot ja conhece o lead (telefone -> Lead ID no CRM) e grava a cotacao que fez.
+
+- **Onde:** tabela propria no CRM, `pw_lead_quote` (nome proposto), migration no repositorio `pitswal-v2`, com `tenant_id` e RLS por tenant. **Nao** cria evento novo em `pw_lead_events` e **nao** sobrescreve nada do vendedor (regras da fila RB-01/HO-01 em `slices/BACKLOG_BENCHMARK_CRMS.md`).
+- **Uma linha por consulta com resposta `PRECO_PUBLICADO`** (os outros status ficam so no log do bot): `lead_id` (Lead ID estavel, invariante 5), `request_id`, `publicacao_id`, `rotulo`, `modelo`, `capacidade`, `cor`, `condicao`, `a_vista_minor`, `parcelado` (jsonb como veio), `valido_ate`, `consultado_em`, `origem = 'bot'`. Append-only.
+- **Nunca:** texto da conversa, nome do cliente, preco recalculado.
+- **Uso:** (1) o aviso 🔥 no Telegram passa a citar a ultima cotacao (rotulo + a vista + validade); (2) o campo "orcamento" do resumo estruturado do robo (RB-01) le daqui; (3) o desfecho (lead virou venda?) cruza `pw_lead_quote` com a venda no CRM, sem tirar telefone do servidor.
+- **Precos de mercado no CRM** (painel de oportunidades, historico de movimento, melhor preco na negociacao): vem das **publicacoes** da calc pela fatia EC-01 (`calc-bridge`, repositorio `pitswal-v2`), nao das cotacoes do bot.
