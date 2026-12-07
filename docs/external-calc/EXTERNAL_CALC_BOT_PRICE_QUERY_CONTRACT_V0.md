@@ -148,8 +148,8 @@ Erros HTTP: `401` assinatura ou timestamp invalido, `403` tenant sem bot habilit
 - [ ] P2 mudar margem ou coeficiente depois de publicar: a consulta devolve `VENCIDO`, nunca o numero novo.
 - [ ] P3 passar do `valido_ate` (relogio injetado): `VENCIDO`.
 - [ ] P4 oferta C01 de origem vira `STALE`: `VENCIDO`.
-- [ ] P5 dois itens casando: `AMBIGUO`, sem preco no corpo.
-- [ ] P6 assinatura errada, timestamp velho, credencial de outro tenant: 401/401/sem dado do outro tenant.
+- [x] P5 dois itens casando: `AMBIGUO`, sem preco no corpo. (07/12: banco `prova_price_quote_sql_v0` item 6 + HTTP `prova_p5_p6_http_v0.js`.)
+- [x] P6 assinatura errada, timestamp velho, credencial de outro tenant: 401/401/sem dado do outro tenant. (07/12: `prova_p5_p6_http_v0.js`, Worker real com respostas reais do banco local.)
 - [ ] P7 lado bot: com a calc fora do ar, o bot passa para o vendedor e nao inventa preco (teste no `whatsapp-agent`).
 - [ ] P8 lado bot: o texto enviado ao cliente contem os `texto` recebidos literalmente.
 - [ ] P9 piloto com `BOT_SO_PARA` = operador: tres consultas reais (publicado, vencido, sem publicacao).
