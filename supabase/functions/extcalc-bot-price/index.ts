@@ -1,7 +1,7 @@
 // External Calc: consulta de preco e disponibilidade do bot (contrato secoes 5 e 12).
 // So o Worker chama (segredo interno proprio, diferente do intake e da revisao). O tenant vem
 // do Worker, que o tira da credencial do bot. Somente leitura: chama as RPCs server-only
-// extcalc_price_quote_v0 e extcalc_price_availability_v0. Nada aqui registra o corpo.
+// extcalc_price_quote_logged_v0 (log + limite) e extcalc_price_availability_v0. Nada aqui registra o corpo.
 import { createClient } from 'jsr:@supabase/supabase-js@2';
 
 const SUPABASE_URL = Deno.env.get('SUPABASE_URL') ?? '';
@@ -45,8 +45,11 @@ Deno.serve(async (req) => {
   const admin = createClient(SUPABASE_URL, SERVICE_KEY, { auth: { persistSession: false, autoRefreshToken: false } });
   let rpc;
   if (body.action === 'quote') {
-    if (!body.consulta || typeof body.consulta !== 'object') return json({ ok: false, code: 'REQUEST_BODY_INVALID' }, 400);
-    rpc = await admin.rpc('extcalc_price_quote_v0', { p_tenant: body.tenant_id, p_consulta: body.consulta });
+    if (!body.consulta || typeof body.consulta !== 'object' || typeof body.request_id !== 'string' || !UUID.test(body.request_id)) {
+      return json({ ok: false, code: 'REQUEST_BODY_INVALID' }, 400);
+    }
+    // Versao com log append-only e limite por loja (item 4.4): EXTCALC_PRICE_RATE_LIMITED vira 429.
+    rpc = await admin.rpc('extcalc_price_quote_logged_v0', { p_tenant: body.tenant_id, p_request_id: body.request_id, p_consulta: body.consulta });
   } else if (body.action === 'availability') {
     rpc = await admin.rpc('extcalc_price_availability_v0', { p_tenant: body.tenant_id });
   } else {

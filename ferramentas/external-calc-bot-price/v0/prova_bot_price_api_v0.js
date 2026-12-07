@@ -57,7 +57,7 @@ const ok = (label) => { n += 1; console.log('ok', n, label); };
   assert.equal(calls.length, 1);
   assert.match(calls[0].url, /\/functions\/v1\/extcalc-bot-price$/);
   assert.equal(calls[0].init.headers['x-extcalc-internal-secret'], 'edge-interno');
-  assert.deepEqual(calls[0].body, { action: 'quote', tenant_id: TENANT, consulta: quoteBody().consulta });
+  assert.deepEqual(calls[0].body, { action: 'quote', tenant_id: TENANT, request_id: quoteBody().request_id, consulta: quoteBody().consulta });
   ok('quote assinado chega a Edge com tenant da credencial');
 
   // 2 tenant no corpo e ignorado/recusado (campo fora do contrato)

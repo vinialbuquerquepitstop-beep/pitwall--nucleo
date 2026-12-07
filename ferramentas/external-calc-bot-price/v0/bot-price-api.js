@@ -145,7 +145,7 @@ function createBotPriceApiV0({ env, fetchImpl, now } = {}) {
           }
           if (typeof body.request_id !== 'string' || !UUID.test(body.request_id)) throw fail('REQUEST_ID_INVALID', 400);
           const consulta = normalizeConsulta(body.consulta);
-          const data = shapeQuote(await edge({ action: 'quote', tenant_id: tenant, consulta }));
+          const data = shapeQuote(await edge({ action: 'quote', tenant_id: tenant, request_id: body.request_id, consulta }));
           return out(200, { api_version: API_VERSION, request_id: body.request_id, ...data });
         }
 
