@@ -202,3 +202,9 @@ A ligacao cotacao -> lead acontece **so no lado do bot**: a calc continua sem re
 - **Precos de mercado no CRM** (painel de oportunidades, historico de movimento, melhor preco na negociacao): vem das **publicacoes** da calc pela fatia EC-01 (`calc-bridge`, repositorio `pitswal-v2`), nao das cotacoes do bot.
 
 **D-G DECIDIDA (dono, 07/12/2026):** "a disponibilidade vai conforme o preco disponivel, com prazo de ate 4 dias". Disponivel = item com **publicacao valida** (a mesma regra do `PRECO_PUBLICADO`: ATIVA, dentro do `valido_ate` de no maximo 4 dias, oferta de origem CURRENT com o mesmo valor, perfil de taxa ATIVO). Nao exige lista recebida no dia (diferente da opcao A). Uma fonte so: o bot nunca sugere modelo cujo preco nao pode dizer. A rota `availability` devolve `com_preco: true` sempre e `valido_ate` de cada item.
+
+## 14. Correcao da D-C e decisao D-H (07/12/2026)
+
+**Correcao medida:** a D-C dizia que `cash_margin_minor`, `installment_margin_minor`, `installment_base_addon_minor`, `entry_minor` e `freight_mode` estao em `extcalc_store_rate_profiles`/`_entries`. Falso: o perfil so guarda os coeficientes das parcelas (`rate_units` por `installment_count`). A margem so existia em `calc_dados.dados.config.margens` (calc antiga). Producao (`mfsshvckclnmftpaprxk`, leitura de 07/12): 0 linhas em `calc_dados`, 0 perfis de taxa, 0 execucoes C02.
+
+**D-H DECIDIDA (dono, 07/12/2026): "margem no perfil de taxa da loja".** O perfil versionado passa a guardar tambem margem a vista, margem parcelada, frete (valor e modo), acrescimo da base parcelada e entrada. Uma fonte so: trocar margem = nova versao do perfil = publicacoes anteriores VENCIDAS (regra ja provada na consulta, P2). Os valores reais sao do dono (item 7.1).
