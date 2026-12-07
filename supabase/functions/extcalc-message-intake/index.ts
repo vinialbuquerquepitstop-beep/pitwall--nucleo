@@ -36,6 +36,7 @@ const STATUS: Record<string, number> = {
   EXTCALC_MSG_SUPPLIER_ALREADY_SET: 409,
   EXTCALC_MSG_INBOX_NOT_FOUND: 404,
   EXTCALC_MSG_SUPPLIER_NOT_FOUND: 404,
+  EXTCALC_MSG_SUPPLIER_INVALID: 400,
 };
 
 const isText = (v: unknown, max: number) => typeof v === 'string' && v.trim().length > 0 && v.length <= max;
@@ -75,6 +76,16 @@ Deno.serve(async (req) => {
     rpc = await admin.rpc('extcalc_message_inbox_set_supplier_v0', {
       p_canal: CANAL, p_chat_id: body.chat_id, p_telefone: body.telefone,
       p_inbox_id: body.inbox_id, p_supplier_id: body.supplier_id,
+    });
+  } else if (body.action === 'create_supplier') {
+    if (!isText(body.inbox_id, 40) || !isText(body.nome, 200) || !isText(body.bairro, 200) || !isText(body.telefone_fornecedor, 40)
+        || (body.endereco != null && typeof body.endereco !== 'string')) {
+      return json({ ok: false, code: 'REQUEST_BODY_INVALID' }, 400);
+    }
+    rpc = await admin.rpc('extcalc_message_supplier_create_v0', {
+      p_canal: CANAL, p_chat_id: body.chat_id, p_telefone: body.telefone, p_inbox_id: body.inbox_id,
+      p_name: body.nome, p_pickup_district: body.bairro, p_address: typeof body.endereco === 'string' ? body.endereco : null,
+      p_phone: body.telefone_fornecedor, p_confirm_new: body.confirmar_novo === true,
     });
   } else {
     return json({ ok: false, code: 'ACTION_INVALID' }, 400);

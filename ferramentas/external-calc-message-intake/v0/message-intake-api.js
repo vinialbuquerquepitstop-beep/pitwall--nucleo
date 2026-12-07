@@ -9,7 +9,9 @@ const { buildQueue } = require('../../external-calc-list-intake/v0/list-intake-a
 
 const MESSAGE_PATH = '/api/external-calc/v0/message-intake';
 const SUPPLIER_PATH = '/api/external-calc/v0/message-intake/supplier';
+const SUPPLIER_CREATE_PATH = '/api/external-calc/v0/message-intake/supplier-new';
 const CONTRACT = 'pitsquad.supplier_message.v1';
+const CREATE_CONTRACT = 'pitsquad.supplier_create.v1';
 const API_VERSION = 'external-calc-message-intake-api/v1';
 const MAX_SKEW_SECONDS = 300;
 const MAX_BODY_BYTES = 3 * 1024 * 1024;
@@ -125,8 +127,9 @@ function askSupplierText(resumo, fornecedores) {
     : `Li ${resumo.ofertas} oferta${resumo.ofertas === 1 ? '' : 's'}` +
       (resumo.duvidas ? `, ${resumo.duvidas} com dúvida` : '') +
       (resumo.invalidas ? `, ${resumo.invalidas} inválida${resumo.invalidas === 1 ? '' : 's'}` : '') + '.';
-  if (!fornecedores.length) return head + ' Não há fornecedor cadastrado na calculadora: cadastre e encaminhe de novo.';
-  return head + ' De qual fornecedor é? Responda com o número:\n' + fornecedores.map(f => `${f.n}. ${f.nome}`).join('\n');
+  if (!fornecedores.length) return head + ' Ainda não há fornecedor cadastrado. Responda: novo Nome do fornecedor';
+  return head + ' De qual fornecedor é? Responda com o número:\n' + fornecedores.map(f => `${f.n}. ${f.nome}`).join('\n') +
+    '\nOu responda: novo Nome do fornecedor';
 }
 
 function createMessageIntakeApiV0({ env, fetchImpl, now } = {}) {
@@ -157,7 +160,7 @@ function createMessageIntakeApiV0({ env, fetchImpl, now } = {}) {
   }
 
   return {
-    matches(path) { return path === MESSAGE_PATH || path === SUPPLIER_PATH; },
+    matches(path) { return path === MESSAGE_PATH || path === SUPPLIER_PATH || path === SUPPLIER_CREATE_PATH; },
     async handle(request) {
       const path = new URL(request.url).pathname;
       if (request.method !== 'POST') return out(405, { error: { code: 'METHOD_NOT_ALLOWED' } });
@@ -202,11 +205,34 @@ function createMessageIntakeApiV0({ env, fetchImpl, now } = {}) {
             resposta: (put.duplicada ? `Essa lista já chegou ${quando} e ainda está sem fornecedor. ` : '') + askSupplierText(resumo, fornecedores) });
         }
 
+        const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+        if (path === SUPPLIER_CREATE_PATH) {
+          if (!body || body.contrato !== CREATE_CONTRACT) throw fail('CONTRACT_INVALID', 400);
+          for (const k of ['inbox_id', 'chatId', 'remetente', 'nome', 'bairro', 'telefone']) {
+            if (typeof body[k] !== 'string' || !body[k].trim()) throw fail('MESSAGE_INVALID', 400, k + ' obrigatorio');
+          }
+          if (!uuid.test(body.inbox_id)) throw fail('MESSAGE_INVALID', 400, 'uuid invalido');
+          if (body.endereco != null && typeof body.endereco !== 'string') throw fail('MESSAGE_INVALID', 400, 'endereco');
+          const novo = await edge('create_supplier', {
+            chat_id: body.chatId.trim(), telefone: body.remetente.trim(), inbox_id: body.inbox_id,
+            nome: body.nome.trim(), bairro: body.bairro.trim(), endereco: body.endereco ?? null,
+            telefone_fornecedor: body.telefone.trim(), confirmar_novo: body.confirmar_novo === true
+          });
+          if (novo.estado === 'PARECIDO') {
+            const candidatos = (Array.isArray(novo.candidatos) ? novo.candidatos : [])
+              .map((c, i) => ({ n: i + 1, supplier_id: c.supplier_id, nome: c.nome }));
+            return out(200, { api_version: API_VERSION, status: 'PARECIDO', inbox_id: novo.inbox_id, candidatos });
+          }
+          const link = inboxLink(env, novo.inbox_id);
+          return out(200, { api_version: API_VERSION, status: novo.estado, inbox_id: novo.inbox_id, supplier_id: novo.supplier_id,
+            fornecedor: novo.supplier_name, idempotente: novo.idempotent === true, link,
+            resposta: `${novo.supplier_name} cadastrado (${novo.pickup_district}). Lista pronta para revisar na calculadora` + (link ? `: ${link}` : '.') });
+        }
+
         if (!body || body.contrato !== CONTRACT) throw fail('CONTRACT_INVALID', 400);
         for (const k of ['inbox_id', 'supplier_id', 'chatId', 'remetente']) {
           if (typeof body[k] !== 'string' || !body[k].trim()) throw fail('MESSAGE_INVALID', 400, k + ' obrigatorio');
         }
-        const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
         if (!uuid.test(body.inbox_id) || !uuid.test(body.supplier_id)) throw fail('MESSAGE_INVALID', 400, 'uuid invalido');
         const set = await edge('set_supplier', { chat_id: body.chatId.trim(), telefone: body.remetente.trim(), inbox_id: body.inbox_id, supplier_id: body.supplier_id });
         const link = inboxLink(env, set.inbox_id);
@@ -217,7 +243,8 @@ function createMessageIntakeApiV0({ env, fetchImpl, now } = {}) {
         const known = {
           EXTCALC_MSG_CHANNEL_UNKNOWN: 403, EXTCALC_MSG_SENDER_UNKNOWN: 403,
           EXTCALC_MSG_ID_CONFLICT: 409, EXTCALC_MSG_SUPPLIER_ALREADY_SET: 409,
-          EXTCALC_MSG_INBOX_NOT_FOUND: 404, EXTCALC_MSG_SUPPLIER_NOT_FOUND: 404
+          EXTCALC_MSG_INBOX_NOT_FOUND: 404, EXTCALC_MSG_SUPPLIER_NOT_FOUND: 404,
+          EXTCALC_MSG_SUPPLIER_INVALID: 400
         };
         const status = known[code] || (Number.isInteger(e?.status) ? e.status : 500);
         return out(status, { error: { code } });
@@ -226,4 +253,4 @@ function createMessageIntakeApiV0({ env, fetchImpl, now } = {}) {
   };
 }
 
-module.exports = { MESSAGE_PATH, SUPPLIER_PATH, CONTRACT, API_VERSION, createMessageIntakeApiV0, hmacHex };
+module.exports = { MESSAGE_PATH, SUPPLIER_PATH, SUPPLIER_CREATE_PATH, CONTRACT, CREATE_CONTRACT, API_VERSION, createMessageIntakeApiV0, hmacHex };

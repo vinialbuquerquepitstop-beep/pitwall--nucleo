@@ -1,7 +1,7 @@
 'use strict';
 // Rota de entrada de listas do WhatsApp, com Edge Function falsa. Sem rede, sem banco.
 const assert = require('assert');
-const { createMessageIntakeApiV0, hmacHex, MESSAGE_PATH, SUPPLIER_PATH, CONTRACT } = require('./message-intake-api');
+const { createMessageIntakeApiV0, hmacHex, MESSAGE_PATH, SUPPLIER_PATH, SUPPLIER_CREATE_PATH, CREATE_CONTRACT, CONTRACT } = require('./message-intake-api');
 
 const SECRET = 'segredo-do-bot-de-teste';
 const NOW = 1796400000;
@@ -144,6 +144,80 @@ check('sem configuracao responde 503 e nao chama a Edge; resposta de erro nao ec
   assert.strictEqual(res.status, 503);
   assert.strictEqual(state.calls.length, 0);
   assert.ok(!text.includes('4.150'));
+});
+
+function novo(extra = {}) {
+  return { contrato: CREATE_CONTRACT, inbox_id: INBOX, chatId: '120363@g.us', remetente: '5521999990001',
+    nome: 'Joao Cell', bairro: 'Centro', endereco: null, telefone: '21 99999-0000', confirmar_novo: false, ...extra };
+}
+
+check('create: assinatura invalida -> 401 SIGNATURE_INVALID sem chamar a Edge', async () => {
+  const state = { calls: [], reply: putOk };
+  const r = await call(SUPPLIER_CREATE_PATH, novo(), { state, secret: 'outro' });
+  assert.strictEqual(r.status, 401);
+  assert.strictEqual(r.body.error.code, 'SIGNATURE_INVALID');
+  assert.strictEqual(state.calls.length, 0);
+});
+
+check('create: contrato errado -> 400 CONTRACT_INVALID', async () => {
+  const state = { calls: [], reply: putOk };
+  const r = await call(SUPPLIER_CREATE_PATH, novo({ contrato: CONTRACT }), { state });
+  assert.strictEqual(r.status, 400);
+  assert.strictEqual(r.body.error.code, 'CONTRACT_INVALID');
+});
+
+check('create: inbox_id nao uuid -> 400 MESSAGE_INVALID', async () => {
+  const state = { calls: [], reply: putOk };
+  const r = await call(SUPPLIER_CREATE_PATH, novo({ inbox_id: 'abc' }), { state });
+  assert.strictEqual(r.status, 400);
+  assert.strictEqual(r.body.error.code, 'MESSAGE_INVALID');
+  assert.strictEqual(state.calls.length, 0);
+});
+
+check('create: Edge PRONTA -> resposta com nome, bairro e link da caixa', async () => {
+  const state = { calls: [], reply: () => ({ status: 200, body: { ok: true, idempotent: false, estado: 'PRONTA', inbox_id: INBOX,
+    supplier_id: SUP, supplier_name: 'Joao Cell', pickup_district: 'Centro' } }) };
+  const r = await call(SUPPLIER_CREATE_PATH, novo(), { state });
+  assert.strictEqual(r.status, 200, JSON.stringify(r.body));
+  assert.strictEqual(r.body.status, 'PRONTA');
+  assert.strictEqual(r.body.supplier_id, SUP);
+  assert.strictEqual(r.body.fornecedor, 'Joao Cell');
+  assert.strictEqual(r.body.resposta, 'Joao Cell cadastrado (Centro). Lista pronta para revisar na calculadora: https://calc.exemplo/caixa?inbox=' + INBOX);
+  const c = state.calls[0].body;
+  assert.deepStrictEqual([c.action, c.chat_id, c.telefone, c.inbox_id, c.nome, c.bairro, c.endereco, c.telefone_fornecedor, c.confirmar_novo],
+    ['create_supplier', '120363@g.us', '5521999990001', INBOX, 'Joao Cell', 'Centro', null, '21 99999-0000', false]);
+});
+
+check('create: Edge PARECIDO -> candidatos numerados a partir de 1, sem resposta', async () => {
+  const state = { calls: [], reply: () => ({ status: 200, body: { ok: true, estado: 'PARECIDO', inbox_id: INBOX,
+    candidatos: [{ supplier_id: SUP, nome: 'Joao Cell' }] } }) };
+  const r = await call(SUPPLIER_CREATE_PATH, novo({ confirmar_novo: true }), { state });
+  assert.strictEqual(r.status, 200);
+  assert.strictEqual(r.body.status, 'PARECIDO');
+  assert.deepStrictEqual(r.body.candidatos, [{ n: 1, supplier_id: SUP, nome: 'Joao Cell' }]);
+  assert.ok(!('resposta' in r.body));
+  assert.strictEqual(state.calls[0].body.confirmar_novo, true);
+});
+
+check('create: Edge EXTCALC_MSG_SUPPLIER_INVALID -> 400', async () => {
+  const state = { calls: [], reply: () => ({ status: 400, body: { ok: false, code: 'EXTCALC_MSG_SUPPLIER_INVALID' } }) };
+  const r = await call(SUPPLIER_CREATE_PATH, novo({ telefone: '123' }), { state });
+  assert.strictEqual(r.status, 400);
+  assert.strictEqual(r.body.error.code, 'EXTCALC_MSG_SUPPLIER_INVALID');
+});
+
+check('lista sem fornecedor cadastrado -> AGUARDA_FORNECEDOR e pergunta pelo novo', async () => {
+  const state = { calls: [], reply: () => ({ status: 200, body: { ok: true, idempotent: false, inbox_id: INBOX, estado: 'AGUARDA_FORNECEDOR', suppliers: [] } }) };
+  const r = await call(MESSAGE_PATH, msg(), { state });
+  assert.strictEqual(r.body.status, 'AGUARDA_FORNECEDOR');
+  assert.deepStrictEqual(r.body.fornecedores, []);
+  assert.match(r.body.resposta, /Ainda não há fornecedor cadastrado\. Responda: novo Nome do fornecedor$/);
+});
+
+check('lista com fornecedores -> pergunta termina oferecendo o novo', async () => {
+  const state = { calls: [], reply: putOk };
+  const r = await call(MESSAGE_PATH, msg(), { state });
+  assert.match(r.body.resposta, /\n2\. Beta\nOu responda: novo Nome do fornecedor$/);
 });
 
 (async () => {
