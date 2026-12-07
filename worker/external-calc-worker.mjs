@@ -4,6 +4,7 @@ import trackedModelModule from '../ferramentas/external-calc-tracked-model/v0/tr
 import listIntakeModule from '../ferramentas/external-calc-list-intake/v0/list-intake-api.js';
 import batchListIntakeModule from '../ferramentas/external-calc-batch-intake/v0/batch-list-intake-api.js';
 import messageIntakeModule from '../ferramentas/external-calc-message-intake/v0/message-intake-api.js';
+import botPriceModule from '../ferramentas/external-calc-bot-price/v0/bot-price-api.js';
 import { handleWhatsAppWebhook } from '../pitsquad/whatsapp-worker.mjs';
 import probeModule from './upgrade-hyperdrive-probe.cjs';
 // pg is CommonJS; the explicit static import is bundled by Wrangler at build time.
@@ -14,6 +15,7 @@ const { createTrackedModelApiV0 } = trackedModelModule;
 const { createListIntakeApiV0 } = listIntakeModule;
 const { createBatchListIntakeApiV0 } = batchListIntakeModule;
 const { createMessageIntakeApiV0 } = messageIntakeModule;
+const { createBotPriceApiV0 } = botPriceModule;
 const { createPrivateHyperdriveProbe, PROBE_PATH } = probeModule;
 
 const json = (body, status = 200) => new Response(JSON.stringify(body), {
@@ -328,6 +330,10 @@ export default {
     // Listas encaminhadas pelo WhatsApp: chamada de maquina (HMAC), sem JWT de usuario.
     const messageIntakeApi = createMessageIntakeApiV0({ env });
     if (messageIntakeApi.matches(url.pathname)) return messageIntakeApi.handle(request);
+
+    // Consulta de preco e disponibilidade pelo bot: chamada de maquina (HMAC proprio), sem JWT.
+    const botPriceApi = createBotPriceApiV0({ env });
+    if (botPriceApi.matches(url.pathname)) return botPriceApi.handle(request);
 
     const batchListIntakeApi = createBatchListIntakeApiV0({ env });
     if (batchListIntakeApi.matches(url.pathname)) return batchListIntakeApi.handle(request);
