@@ -31,7 +31,8 @@ function createPostgresSalesProductSource(options={}){
   async loadSalesSimulationHistory(){
     const p=await rpc('extcalc_list_sales_simulation_history_v1');
     return Array.isArray(p)?p:[];
-  }
+  },
+  async loadMovementFeed(days){return await rpc('extcalc_movement_feed_v0',{p_days:days});}
  };
 }
 module.exports={createPostgresSalesProductSource};

@@ -243,6 +243,17 @@ function createSalesProductService({source}={}){
     if(!Array.isArray(rows))fail('SALE_SIMULATION_HISTORY_INVALID');
     return rows.slice(0,50).filter(row=>row&&typeof row.history_id==='string'&&typeof row.simulation_id==='string'&&row.request_snapshot&&row.result_snapshot&&typeof row.created_at==='string')
       .map(row=>({history_id:row.history_id,simulation_id:row.simulation_id,created_at:row.created_at,request:row.request_snapshot,result:row.result_snapshot}));
+  },
+  async listMovementFeed({auth_user_id,command={}}){
+    const c=command&&typeof command==='object'&&!Array.isArray(command)?command:fail('INVALID_REQUEST','body invalido');
+    for(const k of Object.keys(c))if(!['days','limit'].includes(k))fail('INVALID_REQUEST','campo nao permitido: '+k);
+    const days=c.days===undefined?7:c.days;if(![7,15,30].includes(days))fail('INVALID_REQUEST','days deve ser 7, 15 ou 30');
+    const limit=c.limit===undefined?50:c.limit;if(!Number.isInteger(limit)||limit<1||limit>100)fail('INVALID_REQUEST','limit deve ser inteiro de 1 a 100');
+    await ctx(auth_user_id);
+    if(typeof source.loadMovementFeed!=='function')fail('PRODUCT_SOURCE_FAILED','source.loadMovementFeed ausente');
+    const feed=await source.loadMovementFeed(days);
+    if(!feed||typeof feed!=='object'||!Array.isArray(feed.items))fail('PRODUCT_SOURCE_FAILED','movement feed invalido');
+    return {...feed,items:feed.items.slice(0,limit)};
   }
  };
 }
