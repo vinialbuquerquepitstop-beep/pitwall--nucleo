@@ -1,0 +1,179 @@
+{
+ "analysis_id": "analysis_26426789cc8e547a88a931f3",
+ "offer_id": "off_06d041ad5efcd755329ea4af",
+ "offer_revision": 1,
+ "offer_value_fingerprint": "678d4a392a45657ee12dd047e01613dfff413c2957b18ae1d78c8aec380ee43b",
+ "c01_snapshot": {
+  "stage": "READY",
+  "trace": [
+   {
+    "field": "model",
+    "rules": [
+     "context_inheritance",
+     "list_intake:fallback_model_id"
+    ],
+    "score": 0.97,
+    "chosen": {
+     "id": "iphone-15-pro-128",
+     "label": "iPhone 15 Pro 128GB",
+     "attributes": {
+      "identity_source": "supplier-list-fallback-v0"
+     }
+    },
+    "sources": [
+     1
+    ],
+    "alternatives": [],
+    "derived_from": [
+     1
+    ]
+   },
+   {
+    "field": "capacity_gb",
+    "rules": [
+     "context_inheritance"
+    ],
+    "score": 0.97,
+    "chosen": 128,
+    "sources": [
+     1
+    ],
+    "alternatives": [],
+    "derived_from": [
+     1
+    ]
+   },
+   {
+    "field": "price",
+    "rules": [
+     "direct_extraction"
+    ],
+    "score": 0.99,
+    "chosen": 3350,
+    "sources": [
+     3
+    ],
+    "alternatives": [],
+    "derived_from": []
+   },
+   {
+    "field": "color",
+    "rules": [
+     "list_intake:color_text"
+    ],
+    "score": 0.98,
+    "chosen": "Natural",
+    "sources": [
+     2
+    ],
+    "alternatives": [],
+    "derived_from": []
+   }
+  ],
+  "review": null,
+  "offer_id": "off_06d041ad5efcd755329ea4af",
+  "source_id": "source_26426789cc8e547a88a931f3",
+  "analysis_id": "analysis_26426789cc8e547a88a931f3",
+  "auto_promotion": {
+   "reasons": [],
+   "decision": "AUTO_PROMOTE",
+   "evidence": {
+    "model_score": 0.97,
+    "price_score": 0.99,
+    "capacity_score": 0.97,
+    "linked_material_ambiguities": []
+   },
+   "promoted_at": null,
+   "authority_version": "external-calc-c01-auto-promotion/v0"
+  },
+  "domain_outcome": "VALID",
+  "offer_revision": 1,
+  "reviewed_offer": {
+   "color": "Natural",
+   "model": {
+    "id": "iphone-15-pro-128",
+    "label": "iPhone 15 Pro 128GB",
+    "attributes": {
+     "identity_source": "supplier-list-fallback-v0"
+    }
+   },
+   "price": {
+    "currency": "BRL",
+    "amount_minor": 335000
+   },
+   "condition": null,
+   "capacity_gb": 128,
+   "supplier_id": null
+  },
+  "provenance_refs": [
+   "interpretation_run:shadow-intake_94abe95f71f56ae68318f067958456ab",
+   "interpreter_record:record-line-3",
+   "auto_promotion:external-calc-c01-auto-promotion/v0"
+  ],
+  "review_evidence": {
+   "record_id": "record-line-3",
+   "source_lines": [
+    {
+     "raw": "iPhone 15 Pro 128GB",
+     "line_number": 1
+    },
+    {
+     "raw": "Natural",
+     "line_number": 2
+    },
+    {
+     "raw": "R$ 3.350,00",
+     "line_number": 3
+    }
+   ],
+   "field_sources": {
+    "color": [
+     2
+    ],
+    "model": [
+     1
+    ],
+    "price": [
+     3
+    ],
+    "capacity_gb": [
+     1
+    ]
+   }
+  },
+  "contract_version": "external-calc-c01-readonly/v1",
+  "execution_status": "SUCCEEDED",
+  "freshness_status": "CURRENT",
+  "interpreted_offer": {
+   "color": "Natural",
+   "model": {
+    "id": "iphone-15-pro-128",
+    "label": "iPhone 15 Pro 128GB",
+    "attributes": {
+     "identity_source": "supplier-list-fallback-v0"
+    }
+   },
+   "price": {
+    "currency": "BRL",
+    "amount_minor": 335000
+   },
+   "condition": null,
+   "capacity_gb": 128,
+   "supplier_id": null
+  },
+  "interpretation_run_id": "shadow-intake_94abe95f71f56ae68318f067958456ab",
+  "offer_value_fingerprint": "678d4a392a45657ee12dd047e01613dfff413c2957b18ae1d78c8aec380ee43b",
+  "interpretation_confidence": {
+   "overall": 0.97,
+   "by_field": {
+    "color": 0.98,
+    "model": 0.97,
+    "price": 0.99,
+    "capacity_gb": 0.97
+   },
+   "record_state": "interpreted"
+  },
+  "offer_identity_fingerprint": "8acf9f251947a64f32f2be88d9bd0fbf507530e46746c63782280989b98c66bf",
+  "interpretation_engine_version": "interpreter-core/0.5.1-context-scope-shadow"
+ }
+}

@@ -5,6 +5,7 @@ import listIntakeModule from '../ferramentas/external-calc-list-intake/v0/list-i
 import batchListIntakeModule from '../ferramentas/external-calc-batch-intake/v0/batch-list-intake-api.js';
 import messageIntakeModule from '../ferramentas/external-calc-message-intake/v0/message-intake-api.js';
 import botPriceModule from '../ferramentas/external-calc-bot-price/v0/bot-price-api.js';
+import pricePublicationModule from '../ferramentas/external-calc-price-publication/v0/price-publication-api.js';
 import { handleWhatsAppWebhook } from '../pitsquad/whatsapp-worker.mjs';
 import probeModule from './upgrade-hyperdrive-probe.cjs';
 // pg is CommonJS; the explicit static import is bundled by Wrangler at build time.
@@ -16,6 +17,7 @@ const { createListIntakeApiV0 } = listIntakeModule;
 const { createBatchListIntakeApiV0 } = batchListIntakeModule;
 const { createMessageIntakeApiV0 } = messageIntakeModule;
 const { createBotPriceApiV0 } = botPriceModule;
+const { createPricePublicationApiV0 } = pricePublicationModule;
 const { createPrivateHyperdriveProbe, PROBE_PATH } = probeModule;
 
 const json = (body, status = 200) => new Response(JSON.stringify(body), {
@@ -334,6 +336,10 @@ export default {
     // Consulta de preco e disponibilidade pelo bot: chamada de maquina (HMAC proprio), sem JWT.
     const botPriceApi = createBotPriceApiV0({ env });
     if (botPriceApi.matches(url.pathname)) return botPriceApi.handle(request);
+
+    // Tela "Publicar para o bot": dono logado (JWT); C02 recalculada no servidor.
+    const pricePublicationApi = createPricePublicationApiV0({ env });
+    if (pricePublicationApi.matches(url.pathname)) return pricePublicationApi.handle(request);
 
     const batchListIntakeApi = createBatchListIntakeApiV0({ env });
     if (batchListIntakeApi.matches(url.pathname)) return batchListIntakeApi.handle(request);

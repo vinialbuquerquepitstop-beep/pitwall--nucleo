@@ -4,7 +4,8 @@
 -- Uma fonte so: trocar a margem = nova versao do perfil = publicacoes anteriores VENCIDAS
 -- (regra de validade da consulta, sem codigo novo).
 -- Perfis antigos e os criados pela v1 ficam com tudo NULL: "sem margem", nunca zero inventado.
--- A publicacao exige margem no perfil (guarda na RPC de publicar, abaixo).
+-- Perfil sem margem nao publica: o Worker (price-publication-api.js) recusa com PROFILE_WITHOUT_PRICING
+-- antes de calcular; e quem calcula o numero que a RPC grava.
 
 alter table public.extcalc_store_rate_profiles
   add column cash_margin_minor            bigint check (cash_margin_minor >= 0),
