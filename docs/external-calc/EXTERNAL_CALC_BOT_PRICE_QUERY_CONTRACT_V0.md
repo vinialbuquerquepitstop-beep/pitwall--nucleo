@@ -172,3 +172,21 @@ Motivo: "a partir de" parece mais seguro e nao e. O piso dito ao cliente comprom
 - **Dado comercial passa pelo MWAPI.** O preco publicado entra no contexto do modelo, e o bot de teste usa intermediario nao oficial. Aceitavel no piloto so com o operador; antes de cliente real, a decisao "API oficial ou MWAPI" do lado bot passa a cobrir tambem a tabela de preco.
 - **Disponibilidade nao e dado da External Calc.** Oferta de fornecedor nao e estoque. O `aviso_obrigatorio` cobre isso no V0; prometer pronta-entrega exige outra fonte.
 - **Bot com preco vira alvo de concorrente** consultando em massa. Limite por conversa no lado bot e `429` no lado calc.
+
+## 12. Emenda 07/12/2026: disponibilidade do dia (PROPOSTA, decisao D-G do dono)
+
+Pedido do operador (06/12): a consulta do bot devolve, alem do preco, **quais modelos estao disponiveis hoje**, para o bot so sugerir o que existe.
+
+Medido em producao (`mfsshvckclnmftpaprxk`, somente leitura, 07/12/2026): 51 ofertas `VALID`/`CURRENT`, todas de 07/12, de 1 fornecedor; 0 perfis de taxa. A calc nao tem estoque da loja: tem **oferta de fornecedor** (secao 11). `extcalc_product_current_offers_v0` ja lista as ofertas CURRENT do tenant.
+
+Opcoes para "disponivel hoje":
+
+| | Regra | Bom | Ruim |
+|---|---|---|---|
+| A (recomendada) | item com **publicacao ATIVA** cuja oferta de origem segue CURRENT **e foi recebida hoje** (fuso America/Sao_Paulo) | uma fonte so; o bot nunca sugere o que nao pode cotar; lista velha some sozinha a meia-noite | fornecedor que nao mandou lista hoje some, mesmo tendo o aparelho |
+| B | qualquer oferta CURRENT de fornecedor recebida nas ultimas 24 h, publicada ou nao | sugere mais modelos | o bot sugere modelo sem preco para dizer; cliente pergunta preco e cai no vendedor |
+| C | estoque proprio da loja (lista separada mantida pela equipe) | e o unico "pronta-entrega" verdadeiro | nao existe hoje; exige fonte e rotina nova |
+
+Forma na resposta (vale para A ou B), rota irma somente leitura, mesma credencial e assinatura da secao 5:
+`POST {EXTCALC_BASE}/api/external-calc/v0/bot/availability` -> `{ "contrato": "external-calc.availability.v0", "dia": "2026-12-07", "itens": [ { "rotulo", "modelo", "capacidade", "cor", "condicao", "com_preco": true } ] }`.
+Sem preco no corpo (preco so pela `price-quote`). O bot so filtra sugestoes por essa lista e continua dizendo "confirmo a disponibilidade" (o `aviso_obrigatorio` nao muda).
