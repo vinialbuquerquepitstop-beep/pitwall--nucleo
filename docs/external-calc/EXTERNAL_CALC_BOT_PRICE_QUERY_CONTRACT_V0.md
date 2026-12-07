@@ -144,10 +144,10 @@ Erros HTTP: `401` assinatura ou timestamp invalido, `403` tenant sem bot habilit
 
 ## 8. Provas do portao (fixture sintetica)
 
-- [ ] P1 publicacao ativa devolve exatamente os numeros congelados, byte a byte.
-- [ ] P2 mudar margem ou coeficiente depois de publicar: a consulta devolve `VENCIDO`, nunca o numero novo.
-- [ ] P3 passar do `valido_ate` (relogio injetado): `VENCIDO`.
-- [ ] P4 oferta C01 de origem vira `STALE`: `VENCIDO`.
+- [x] P1 publicacao ativa devolve exatamente os numeros congelados, byte a byte. (07/12: `prova_price_quote_sql_v0` item 2, banco local.)
+- [x] P2 mudar margem ou coeficiente depois de publicar: a consulta devolve `VENCIDO`, nunca o numero novo. (07/12: `prova_price_quote_sql_v0` item 11, banco local.)
+- [x] P3 passar do `valido_ate` (relogio injetado): `VENCIDO`. (07/12: `prova_price_quote_sql_v0` item 9, banco local.)
+- [x] P4 oferta C01 de origem vira `STALE`: `VENCIDO`. (07/12: `prova_price_quote_sql_v0` item 12, banco local.)
 - [x] P5 dois itens casando: `AMBIGUO`, sem preco no corpo. (07/12: banco `prova_price_quote_sql_v0` item 6 + HTTP `prova_p5_p6_http_v0.js`.)
 - [x] P6 assinatura errada, timestamp velho, credencial de outro tenant: 401/401/sem dado do outro tenant. (07/12: `prova_p5_p6_http_v0.js`, Worker real com respostas reais do banco local.)
 - [ ] P7 lado bot: com a calc fora do ar, o bot passa para o vendedor e nao inventa preco (teste no `whatsapp-agent`).
