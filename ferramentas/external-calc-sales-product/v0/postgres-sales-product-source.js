@@ -32,7 +32,8 @@ function createPostgresSalesProductSource(options={}){
     const p=await rpc('extcalc_list_sales_simulation_history_v1');
     return Array.isArray(p)?p:[];
   },
-  async loadMovementFeed(days){return await rpc('extcalc_movement_feed_v0',{p_days:days});}
+  async loadMovementFeed(days){return await rpc('extcalc_movement_feed_v0',{p_days:days});},
+  async loadPriceHistory(q){return await rpc('extcalc_supplier_price_history_v0',{p_model_id:q.model_id,p_days:q.days,p_capacity_gb:q.capacity_gb,p_color:q.color,p_condition:q.condition});}
  };
 }
 module.exports={createPostgresSalesProductSource};

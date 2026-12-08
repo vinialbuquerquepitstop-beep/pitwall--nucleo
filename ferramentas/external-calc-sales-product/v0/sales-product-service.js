@@ -254,6 +254,20 @@ function createSalesProductService({source}={}){
     const feed=await source.loadMovementFeed(days);
     if(!feed||typeof feed!=='object'||!Array.isArray(feed.items))fail('PRODUCT_SOURCE_FAILED','movement feed invalido');
     return {...feed,items:feed.items.slice(0,limit)};
+  },
+  async getPriceHistory({auth_user_id,command={}}){
+    const c=command&&typeof command==='object'&&!Array.isArray(command)?command:fail('INVALID_REQUEST','body invalido');
+    for(const k of Object.keys(c))if(!['model_id','days','capacity_gb','color','condition'].includes(k))fail('INVALID_REQUEST','campo nao permitido: '+k);
+    if(typeof c.model_id!=='string'||!c.model_id.trim()||c.model_id.length>120)fail('INVALID_REQUEST','model_id obrigatorio');
+    const days=c.days===undefined?15:c.days;if(![7,15,30].includes(days))fail('INVALID_REQUEST','days deve ser 7, 15 ou 30');
+    const cap=c.capacity_gb==null?null:c.capacity_gb;if(cap!==null&&(!Number.isInteger(cap)||cap<=0))fail('INVALID_REQUEST','capacity_gb invalido');
+    const text=(v,f)=>{if(v==null)return null;if(typeof v!=='string'||v.length>60)fail('INVALID_REQUEST',f+' invalido');return v.trim()||null};
+    const q={model_id:c.model_id.trim(),days,capacity_gb:cap,color:text(c.color,'color'),condition:text(c.condition,'condition')};
+    await ctx(auth_user_id);
+    if(typeof source.loadPriceHistory!=='function')fail('PRODUCT_SOURCE_FAILED','source.loadPriceHistory ausente');
+    const h=await source.loadPriceHistory(q);
+    if(!h||typeof h!=='object'||!Array.isArray(h.suppliers))fail('PRODUCT_SOURCE_FAILED','price history invalido');
+    return h;
   }
  };
 }
