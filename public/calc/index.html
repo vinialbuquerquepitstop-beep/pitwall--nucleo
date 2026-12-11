@@ -11,6 +11,7 @@
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <style>
 *{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent}
+html{touch-action:manipulation}
 :root{
   --bg:#f5f7fa;--sf:#ffffff;--sf2:#eef2f8;--bd:#dbe3ee;
   --tx:#0a1633;--mu:#5a6b85;--hi:#9aa8bf;
@@ -166,7 +167,7 @@ header{padding:20px 20px 0;display:flex;align-items:center;gap:12px}
 .dc .dcv{font-size:13px;font-weight:700;color:var(--re);margin-top:8px;min-height:18px}
 .dc .dck{position:absolute;top:10px;right:10px;width:20px;height:20px;border-radius:50%;border:1.5px solid var(--bd);background:var(--sf2);display:flex;align-items:center;justify-content:center;font-size:11px;transition:all 0.15s}
 .dc.on .dck{background:var(--re);border-color:var(--re);color:white}
-.def-val-inp{background:var(--sf2);border:1px solid var(--re-bd);border-radius:var(--rs);padding:7px 10px;font-size:14px;font-weight:600;color:var(--tx);font-family:inherit;outline:none;width:100%}
+.def-val-inp{background:var(--sf2);border:1px solid var(--re-bd);border-radius:var(--rs);padding:7px 10px;font-size:16px;font-weight:600;color:var(--tx);font-family:inherit;outline:none;width:100%}
 .def-val-inp::placeholder{color:var(--hi);font-size:13px;font-weight:400}
 .def-val-inp:focus{border-color:var(--re)}
 /* TELA QUALIDADE */
@@ -188,7 +189,7 @@ header{padding:20px 20px 0;display:flex;align-items:center;gap:12px}
 .otf{margin-top:12px;display:none;flex-direction:column;gap:8px}.otf.on{display:flex}
 .ofi{display:flex;flex-direction:column;gap:4px}
 .ofi label{font-size:11px;color:var(--mu);font-weight:600;letter-spacing:0.03em}
-.ofi input{background:var(--sf2);border:1px solid var(--bd);border-radius:var(--rs);padding:10px 12px;font-size:14px;font-weight:500;color:var(--tx);font-family:inherit;outline:none;width:100%}
+.ofi input{background:var(--sf2);border:1px solid var(--bd);border-radius:var(--rs);padding:10px 12px;font-size:16px;font-weight:500;color:var(--tx);font-family:inherit;outline:none;width:100%}
 .ofi input::placeholder{color:var(--hi);font-size:13px}
 /* DIFF BOX */
 .db{background:var(--gr-bg);border:1px solid var(--gr-bd);border-radius:var(--r);overflow:hidden;margin-bottom:10px}
@@ -211,7 +212,7 @@ header{padding:20px 20px 0;display:flex;align-items:center;gap:12px}
 .cfr:last-child{border-bottom:none}
 .cfl{font-size:13px;font-weight:500}.cfsb{font-size:11px;color:var(--mu);margin-top:2px}
 .cfv{font-size:13px;font-weight:600;display:flex;align-items:center;gap:4px}
-.cfi{background:var(--sf2);border:1px solid var(--bd);border-radius:var(--rs);padding:6px 10px;font-size:14px;font-weight:600;color:var(--tx);font-family:inherit;outline:none;width:80px;text-align:right}
+.cfi{background:var(--sf2);border:1px solid var(--bd);border-radius:var(--rs);padding:6px 10px;font-size:16px;font-weight:600;color:var(--tx);font-family:inherit;outline:none;width:80px;text-align:right}
 .cfi:focus{border-color:#555}
 .tsw{width:44px;height:26px;background:#cbd5e1;border:1px solid #cbd5e1;border-radius:100px;cursor:pointer;position:relative;transition:background 0.2s}
 .tsw.on{background:var(--gr);border-color:var(--gr)}
